@@ -16,4 +16,12 @@
 所有混合或全本地 overlay 均合成于 `<profileDir>/dsh-atlas-local-dev/overlays/`。
 在 **插件** 页停用本插件即可移除全部本地开发切换控制。
 
+## 实拍截图
+
+在「开发模块化改良计划」中，「移动端模块化改良计划」来自本地，两个成员插件来自 npm。
+
+![移动端模块化改良计划来自本地、两个成员插件来自 npm 的来源列表](docs/assets/screenshots/main-light.png)
+
+[深色模式主图](docs/assets/screenshots/main-dark.png)
+
 [开发与验证](docs/README.md)

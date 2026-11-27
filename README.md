@@ -19,4 +19,14 @@ to switch individual sub-plugins between local checkouts and bundled npm depende
 via profile-private overlays under `<profileDir>/dsh-atlas-local-dev/overlays/`.
 Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls cleanly.
 
+## Screenshots
+
+In **Development Modular Improvement Plan**, the **Mobile Modular Improvement Plan** is linked locally
+while its two members use npm.
+The screenshots show the Chinese UI.
+
+![Locally linked Mobile Modular Improvement Plan with two members sourced from npm](docs/assets/screenshots/main-light.png)
+
+[Main view in dark mode](docs/assets/screenshots/main-dark.png)
+
 [Development and verification](docs/README.md)
