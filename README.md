@@ -15,7 +15,7 @@ save the absolute workspace directory holding your sibling plugin checkouts (for
 and use **npm / Local** in this panel or at the top of any manageable plugin detail page.
 For local aggregate bundles, use the member list or the top of a sub-plugin detail page
 to switch individual sub-plugins between local checkouts and bundled npm dependencies
-via profile-private overlays under `<profileDir>/dsh-atlas-local-dev/overlays/`.
+via managed overlays under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
 Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls cleanly.
 
 ## Screenshots

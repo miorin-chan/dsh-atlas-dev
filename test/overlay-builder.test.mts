@@ -4,9 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { isScalar, parseDocument } from 'yaml'
-import { readCheckedBundle, resolveInstalledDependency } from '../lib/bundle-inspector.js'
+import { isInside, readCheckedBundle, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevError } from '../lib/local-dev-types.js'
-import { allocateOverlayDir, buildLocalOverlay, gcOverlays, isManagedOverlayDir } from '../lib/overlay-builder.js'
+import {
+  allocateOverlayDir,
+  buildLocalOverlay,
+  gcOverlays,
+  gcUnreferencedOverlays,
+  isLegacyOverlayDir,
+  isManagedOverlayDir,
+} from '../lib/overlay-builder.js'
 
 function writePlugin(dir: string, name: string, patchYaml: string, extraDeps: Record<string, string> = {}) {
   mkdirSync(dir, { recursive: true })
@@ -84,6 +91,9 @@ test('builds overlay with regenerated YAML AST patch and local member symlinks',
   assert.equal(await resolveInstalledDependency(built.overlayDir, '@miorin/member-b'), join(workspaceDir, 'member-b'))
   assert.equal(await resolveInstalledDependency(built.overlayDir, 'shared-helper'), externalDep)
   assert.equal(await isManagedOverlayDir(profileDir, '@miorin/dsh-atlas-demo', built.overlayDir), true)
+  assert.equal(await isLegacyOverlayDir(profileDir, '@miorin/dsh-atlas-demo', built.overlayDir), false)
+  assert.equal(isInside(profileDir, built.overlayDir), false)
+  assert.equal(isInside(root, built.overlayDir), true)
 
   const patchDoc = parseDocument(readFileSync(join(built.overlayDir, 'cordis.patch.yml'), 'utf8'))
   assert.deepEqual(patchDoc.errors, [])
@@ -195,27 +205,53 @@ test('applies dsh.aggregate.defaults when regenerating local-dev overlay patch',
   assert.equal(rows[2].has('disabled'), false)
 })
 
-test('allocates, identifies, and garbage-collects managed overlay directories', async t => {
-  const profileDir = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-overlay-gc-')))
-  t.after(() => rmSync(profileDir, { recursive: true, force: true }))
+test('allocates outside profiles dir, identifies external and legacy overlays, and garbage-collects safely', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-overlay-gc-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const profilesDir = join(root, 'profiles')
+  const profileDir = join(profilesDir, 'demo')
+  mkdirSync(profileDir, { recursive: true })
 
   const pkg = '@miorin/dsh-atlas-list'
   const overlayA = await allocateOverlayDir(profileDir, pkg)
   const overlayB = await allocateOverlayDir(profileDir, pkg)
+  const legacyOverlay = join(profileDir, 'dsh-atlas-local-dev', 'overlays', 'miorin__dsh-atlas-list', 'overlay-legacy')
+  mkdirSync(legacyOverlay, { recursive: true })
+
   assert.equal(existsSync(overlayA), true)
   assert.equal(existsSync(overlayB), true)
+  assert.equal(isInside(root, overlayA), true)
+  assert.equal(isInside(profilesDir, overlayA), false)
+  assert.equal(isInside(profileDir, overlayA), false)
+  assert.match(overlayA.replace(/\\/g, '/'), /(?:^|\/)dsh-atlas-local-dev\/overlays(?:\/|$)/i)
+
   assert.equal(await isManagedOverlayDir(profileDir, pkg, overlayA), true)
   assert.equal(await isManagedOverlayDir(profileDir, pkg, overlayB), true)
+  assert.equal(await isLegacyOverlayDir(profileDir, pkg, overlayA), false)
+  assert.equal(await isManagedOverlayDir(profileDir, pkg, legacyOverlay), true)
+  assert.equal(await isLegacyOverlayDir(profileDir, pkg, legacyOverlay), true)
   assert.equal(await isManagedOverlayDir(profileDir, pkg, join(overlayB, '..')), false)
   assert.equal(await isManagedOverlayDir(profileDir, pkg, join(profileDir, 'other')), false)
 
-  await gcOverlays(profileDir, pkg, overlayB)
+  await gcOverlays(profileDir, pkg, overlayB, new Set([legacyOverlay]))
   assert.equal(existsSync(overlayA), false)
   assert.equal(existsSync(overlayB), true)
+  assert.equal(existsSync(legacyOverlay), true)
 
   await gcOverlays(profileDir, pkg, undefined)
   assert.equal(existsSync(overlayB), false)
+  assert.equal(existsSync(legacyOverlay), false)
   assert.equal(existsSync(join(overlayB, '..')), false)
+
+  const extKeep = await allocateOverlayDir(profileDir, pkg)
+  const extStale = await allocateOverlayDir(profileDir, pkg)
+  const otherLegacyStale = join(profileDir, 'dsh-atlas-local-dev', 'overlays', 'miorin__other', 'overlay-stale')
+  mkdirSync(otherLegacyStale, { recursive: true })
+
+  await gcUnreferencedOverlays(profileDir, new Set([extKeep]))
+  assert.equal(existsSync(extKeep), true)
+  assert.equal(existsSync(extStale), false)
+  assert.equal(existsSync(otherLegacyStale), false)
 })
 
 test('builds selective partial-local overlay keeping non-local members linked from baseBundle node_modules', async t => {

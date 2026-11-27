@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { resolveInstalledDependency } from '../lib/bundle-inspector.js'
+import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
 import { ATLAS_MANAGER_PACKAGE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
 
@@ -286,7 +286,8 @@ test('supports parent-gated per-member local/npm switching, partial checkouts, a
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-members-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
-  const profileDir = join(root, 'profile')
+  const profilesDir = join(root, 'profiles')
+  const profileDir = join(profilesDir, 'demo')
   const workspaceDir = join(root, 'workspace')
   mkdirSync(profileDir, { recursive: true })
   const regAgg = join(root, 'reg', 'agg@0.1.0')
@@ -354,12 +355,14 @@ test('supports parent-gated per-member local/npm switching, partial checkouts, a
   assert.equal(localDirectStatus.members[1].mode, 'npm')
   assert.equal(localDirectStatus.members[1].canSwitchToLocal, false)
 
-  // 3. Switch m-one to local -> builds partial overlay (m-one local, m-two bundled).
+  // 3. Switch m-one to local -> builds partial overlay (m-one local, m-two bundled) outside profiles/.
   const partialStatus = await service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-one', 'local')
   assert.equal(partialStatus.mode, 'local')
   const overlay1 = partialStatus.activeOverlayDir!
   assert.ok(overlay1)
   assert.equal(existsSync(overlay1), true)
+  assert.equal(isInside(profilesDir, overlay1), false)
+  assert.equal(isInside(profileDir, overlay1), false)
   assert.equal(await resolveInstalledDependency(overlay1, '@miorin/m-one'), localM1)
   assert.equal(await resolveInstalledDependency(overlay1, '@miorin/m-two'), bundledM2)
   assert.equal(partialStatus.members[0].mode, 'local')
@@ -418,12 +421,37 @@ test('supports parent-gated per-member local/npm switching, partial checkouts, a
   assert.equal(promotedFull.members[0].mode, 'local')
   assert.equal(promotedFull.members[1].mode, 'local')
 
-  // 9. Switch entire aggregate back to npm and GC overlay.
+  // 9. Switch entire aggregate back to npm: retains overlay4 during this process and requests restart.
   const backToNpm = await service.switchSource('@miorin/dsh-atlas-demo', 'npm')
   assert.equal(backToNpm.mode, 'npm')
   assert.equal(backToNpm.currentVersion, '0.1.0')
   assert.equal(backToNpm.activeOverlayDir, undefined)
+  assert.equal(backToNpm.restartRequired, true)
+  assert.equal(existsSync(overlay4), true)
+
+  // 9b. Switching back to local in the same process allocates overlay5 and GC's overlay4 once relocated.
+  const backToLocal = await service.switchSource('@miorin/dsh-atlas-demo', 'local')
+  const overlay5 = backToLocal.activeOverlayDir!
+  assert.ok(overlay5)
+  assert.notEqual(overlay5, overlay4)
+  assert.equal(existsSync(overlay5), true)
   assert.equal(existsSync(overlay4), false)
+
+  // 9c. Switching back to npm again keeps overlay5 alive; a fresh LocalDevService (restarted host) cleans stale external and legacy overlays.
+  const backToNpm2 = await service.switchSource('@miorin/dsh-atlas-demo', 'npm')
+  assert.equal(backToNpm2.restartRequired, true)
+  assert.equal(existsSync(overlay5), true)
+
+  const staleLegacy = join(profileDir, 'dsh-atlas-local-dev', 'overlays', 'miorin__stale', 'overlay-old')
+  mkdirSync(staleLegacy, { recursive: true })
+  const restartedService = new LocalDevService({
+    manager,
+    profileDir,
+    getWorkspaceDir: () => workspaceDir,
+  })
+  await restartedService.overview()
+  assert.equal(existsSync(overlay5), false)
+  assert.equal(existsSync(staleLegacy), false)
 
   // 10. Member linked locally inside aggregate node_modules without a bundled npm copy reports bundledAvailable = false.
   const localOnlyAgg = join(workspaceDir, 'dsh-atlas-local-only')
@@ -511,4 +539,89 @@ test('restores previous bundle and cleans failed overlays on switch failure', as
   assert.equal(existsSync(activeOverlay), true)
   assert.equal(installed.get('@miorin/dsh-atlas-demo')?.source, `link:${activeOverlay}`)
   assert.equal(installed.get('@miorin/dsh-atlas-demo')?.enabled, true)
+})
+
+test('migrates legacy in-profile overlay to external dir while retaining legacy dir until restart', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-legacy-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const profilesDir = join(root, 'profiles')
+  const profileDir = join(profilesDir, 'demo')
+  const workspaceDir = join(root, 'workspace')
+  mkdirSync(profileDir, { recursive: true })
+
+  const regAgg = join(root, 'reg', 'legacy@0.1.0')
+  const localAgg = join(workspaceDir, 'dsh-legacy-agg')
+  const localMember = join(workspaceDir, 'm-leg')
+  const aggDef = {
+    patch: `- insert:\n    - id: m-leg\n      name: "@miorin/m-leg"\n    - id: dsh-legacy-agg\n      name: "@miorin/dsh-legacy-agg"\n`,
+    dependencies: { '@miorin/m-leg': '0.1.0' },
+    aggregate: { version: 1 as const, runtimeRowId: 'dsh-legacy-agg', plugins: ['@miorin/m-leg'] },
+  }
+  createBundleDir(regAgg, '@miorin/dsh-legacy-agg', '0.1.0', aggDef)
+  createBundleDir(localAgg, '@miorin/dsh-legacy-agg', '0.1.0', aggDef)
+  createBundleDir(localMember, '@miorin/m-leg', '0.1.0', {
+    patch: `- insert:\n    - id: m-leg\n      name: "@miorin/m-leg"\n`,
+  })
+
+  // Seed legacy in-profile overlay as currently active source.
+  const legacyOverlay = join(profileDir, 'dsh-atlas-local-dev', 'overlays', 'miorin__dsh-legacy-agg', 'overlay-legacy')
+  createBundleDir(legacyOverlay, '@miorin/dsh-legacy-agg', '0.1.0', aggDef)
+  mkdirSync(join(legacyOverlay, 'node_modules', '@miorin'), { recursive: true })
+  symlinkSync(localMember, join(legacyOverlay, 'node_modules', '@miorin', 'm-leg'), 'junction')
+
+  const registry = new Map([['@miorin/dsh-legacy-agg', regAgg]])
+  const { manager } = createMemoryManager(profileDir, registry)
+  await manager.installBundle(`link:${legacyOverlay}`, { enabled: true })
+
+  const service = new LocalDevService({
+    manager,
+    profileDir,
+    getWorkspaceDir: () => workspaceDir,
+  })
+
+  // Switching legacy -> npm retains legacyOverlay until restart.
+  const npmStatus = await service.switchSource('@miorin/dsh-legacy-agg', 'npm')
+  assert.equal(npmStatus.mode, 'npm')
+  assert.equal(npmStatus.restartRequired, true)
+  assert.equal(existsSync(legacyOverlay), true)
+
+  // Switching npm -> local builds an external overlay outside profiles/, still retaining legacyOverlay in-process.
+  const localStatus = await service.switchSource('@miorin/dsh-legacy-agg', 'local')
+  assert.equal(localStatus.mode, 'local')
+  const externalOverlay = localStatus.activeOverlayDir!
+  assert.ok(externalOverlay)
+  assert.equal(isInside(profilesDir, externalOverlay), false)
+  assert.equal(existsSync(legacyOverlay), true)
+
+  // Direct legacy -> local without npm also migrates cleanly to external overlay.
+  const profileDir2 = join(profilesDir, 'demo2')
+  mkdirSync(profileDir2, { recursive: true })
+  const legacyOverlay2 = join(profileDir2, 'dsh-atlas-local-dev', 'overlays', 'miorin__dsh-legacy-agg', 'overlay-legacy')
+  createBundleDir(legacyOverlay2, '@miorin/dsh-legacy-agg', '0.1.0', aggDef)
+  mkdirSync(join(legacyOverlay2, 'node_modules', '@miorin'), { recursive: true })
+  symlinkSync(localMember, join(legacyOverlay2, 'node_modules', '@miorin', 'm-leg'), 'junction')
+  const { manager: manager2 } = createMemoryManager(profileDir2, registry)
+  await manager2.installBundle(`link:${legacyOverlay2}`, { enabled: true })
+  const service2 = new LocalDevService({
+    manager: manager2,
+    profileDir: profileDir2,
+    getWorkspaceDir: () => workspaceDir,
+  })
+  const migrated = await service2.switchSource('@miorin/dsh-legacy-agg', 'local')
+  assert.ok(migrated.activeOverlayDir)
+  assert.notEqual(migrated.activeOverlayDir, legacyOverlay2)
+  assert.equal(isInside(profilesDir, migrated.activeOverlayDir!), false)
+  assert.equal(migrated.restartRequired, true)
+  assert.equal(existsSync(legacyOverlay2), true)
+
+  // Restarted host cleans up legacyOverlay while keeping the new active externalOverlay.
+  const restarted = new LocalDevService({
+    manager,
+    profileDir,
+    getWorkspaceDir: () => workspaceDir,
+  })
+  await restarted.overview()
+  assert.equal(existsSync(legacyOverlay), false)
+  assert.equal(existsSync(externalOverlay), true)
 })

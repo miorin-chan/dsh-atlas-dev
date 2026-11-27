@@ -19,18 +19,19 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   registry 判定为 `npm`）及已安装聚合包 `node_modules/<member>` 软链真实路径判定当前状态，不在磁盘写入 `state.json`。
 - **切换到本地（`mode: 'local'`）**：
   - 独立插件包直接链接 `link:<localWorkspaceDir>/<basename>`；
-  - 聚合包在全部成员均已本地检出时，
-    在 `<profileDir>/dsh-atlas-local-dev/overlays/<safePkg>/overlay-*` 合成全本地 overlay；
-    若部分成员仅存在于聚合包自带依赖中，也可先直接链接 `link:<localWorkspaceDir>/<basename>`，
-    随后再用 **全部切到本地** 升级为全本地 overlay。
+  - 聚合包在全部成员均已本地检出时，在 `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/<safePkg>/overlay-*` 合成
+    全本地 overlay（置于 `profiles/` 目录外以便 DSH 运行时重定位热更新目录）；若部分成员仅存在于聚合包自带依赖中，
+    也可先直接链接 `link:<localWorkspaceDir>/<basename>`，随后再用 **全部切到本地** 升级为全本地 overlay。
 - **上级本地门控的逐成员切换（`switch-member`）**：仅当聚合包本身处于 `local` 模式时开放；
   将单个成员切到 `local` 会合成混合 overlay（本地成员链向 `<localWorkspaceDir>/<member>`，
   其余 `npm` 成员链向 `<localWorkspaceDir>/<basename>/node_modules` 中的随包依赖）；
   当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
 - **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装并从 npm 公共 registry 安装最新发行版（保留原 `enabled` 状态；
-  不需要先配置 `localWorkspaceDir`），成功后清理过期 overlay；失败时尽最大努力恢复原安装并保留原 overlay。
-- **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，
-  不按插件系列筛选。父包处于 npm 模式时，成员只显示来源并提示先切换父包。
+  不需要先配置 `localWorkspaceDir`），成功后保留当前进程用到的旧 overlay 直至再次切换回本地或 DSH 重启时清理；
+  失败时尽最大努力恢复原安装并保留原 overlay。
+- **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，
+  覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，不按插件系列筛选。
+  父包处于 npm 模式时，成员只显示来源并提示先切换父包。
   `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
   三个插槽均以 `@miorin/dsh-atlas-dev` 注册，详情徽章仍与 `@miorin/dsh-local-plugin-reload` 联动。
 

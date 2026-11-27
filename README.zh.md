@@ -13,7 +13,7 @@
 打开 **插件 → 开发模块化改良计划**，保存存放同级插件仓库的绝对路径（例如 `/work/plugins`），
 即可在本面板或任意可管理插件的详情页顶部使用 **npm / 本地**。
 对于处于本地模式的聚合包，可在成员列表或子插件详情页顶部将单个子插件在本地检出与随包 npm 依赖之间切换，
-所有混合或全本地 overlay 均合成于 `<profileDir>/dsh-atlas-local-dev/overlays/`。
+所有混合或全本地 overlay 均合成于 `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`。
 在 **插件** 页停用本插件即可移除全部本地开发切换控制。
 
 ## 实拍截图
