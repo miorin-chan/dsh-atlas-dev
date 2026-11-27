@@ -27,7 +27,6 @@ import {
   buildLocalOverlay,
   gcOverlays,
   gcUnreferencedOverlays,
-  isLegacyOverlayDir,
   isManagedOverlayDir,
   verifyOverlay,
   type BuiltOverlay,
@@ -158,8 +157,6 @@ function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus
 export class LocalDevService {
   private busy = false
   private startupGcPromise: Promise<void> | undefined
-  private readonly protectedOverlays = new Set<string>()
-  private readonly pendingExternalOverlays = new Map<string, Set<string>>()
 
   constructor(private readonly options: LocalDevServiceOptions) {}
 
@@ -169,7 +166,7 @@ export class LocalDevService {
       return
     }
     this.startupGcPromise = (async () => {
-      const activeDirs = new Set<string>(this.protectedOverlays)
+      const activeDirs = new Set<string>()
       for (const bundle of installedBundles) {
         if (!bundle.installed) continue
         const localPath = localPathOf(bundle.source)
@@ -266,7 +263,6 @@ export class LocalDevService {
           const localPath = localPathOf(bundle.source)
           const hasActiveOverlay = localPath !== undefined
             && await isManagedOverlayDir(this.options.profileDir, packageName, localPath)
-            && !(await isLegacyOverlayDir(this.options.profileDir, packageName, localPath))
           if (currentLocalMembers.size === checkout.aggregate.plugins.length && hasActiveOverlay) {
             return await this.inspectBundle(packageName)
           }
@@ -309,8 +305,6 @@ export class LocalDevService {
       const previousPath = localPathOf(previousSpec)
       const wasManaged = previousPath !== undefined
         && await isManagedOverlayDir(this.options.profileDir, packageName, previousPath)
-      const wasLegacy = previousPath !== undefined
-        && await isLegacyOverlayDir(this.options.profileDir, packageName, previousPath)
       const previousVersion = bundle.version
       const previousEnabled = bundle.enabled
 
@@ -322,19 +316,6 @@ export class LocalDevService {
           enabled: previousEnabled,
           isRegistry: true,
         })
-        if (wasManaged && previousPath !== undefined) {
-          const realPrev = await realpath(previousPath).catch(() => previousPath)
-          this.protectedOverlays.add(realPrev)
-          if (!wasLegacy) {
-            let pending = this.pendingExternalOverlays.get(packageName)
-            if (!pending) {
-              pending = new Set()
-              this.pendingExternalOverlays.set(packageName, pending)
-            }
-            pending.add(realPrev)
-          }
-        }
-        await gcOverlays(this.options.profileDir, packageName, undefined, this.protectedOverlays)
         return await this.inspectBundle(packageName, restart || wasManaged)
       } catch (error) {
         await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled)
@@ -438,13 +419,6 @@ export class LocalDevService {
     const previousSpec = wasRegistry
       ? (bundle.version && EXACT_VERSION.test(bundle.version) ? `${packageName}@${bundle.version}` : packageName)
       : bundle.source!
-    const previousPath = localPathOf(bundle.source)
-    const wasLegacy = previousPath !== undefined
-      && await isLegacyOverlayDir(this.options.profileDir, packageName, previousPath)
-    if (wasLegacy && previousPath !== undefined) {
-      // Legacy in-profile overlays are outside DSH's linkedRoots, so retain them until restart.
-      this.protectedOverlays.add(await realpath(previousPath).catch(() => previousPath))
-    }
     const previousVersion = bundle.version
     const previousEnabled = bundle.enabled
 
@@ -460,13 +434,8 @@ export class LocalDevService {
       if (overlay) {
         await verifyOverlay(overlay.overlayDir, packageName, overlay.version, overlay.memberPaths)
       }
-      const pending = this.pendingExternalOverlays.get(packageName)
-      if (pending !== undefined) {
-        for (const dir of pending) this.protectedOverlays.delete(dir)
-        this.pendingExternalOverlays.delete(packageName)
-      }
-      await gcOverlays(this.options.profileDir, packageName, overlay?.overlayDir, this.protectedOverlays)
-      return await this.inspectBundle(packageName, restart || wasLegacy)
+      await gcOverlays(this.options.profileDir, packageName, overlay?.overlayDir)
+      return await this.inspectBundle(packageName, restart)
     } catch (error) {
       if (wasRegistry) {
         await this.tryRestoreRegistry(packageName, previousSpec, previousEnabled)

@@ -43,16 +43,8 @@ function overlaysRootDir(realProfileDir: string): string {
   return join(parentDir, OVERLAYS_SUBPATH, basename(realProfileDir))
 }
 
-function legacyOverlaysRootDir(realProfileDir: string): string {
-  return join(realProfileDir, OVERLAYS_SUBPATH)
-}
-
 function packageOverlaysDir(realProfileDir: string, packageName: string): string {
   return join(overlaysRootDir(realProfileDir), safePackageKey(packageName))
-}
-
-function legacyPackageOverlaysDir(realProfileDir: string, packageName: string): string {
-  return join(legacyOverlaysRootDir(realProfileDir), safePackageKey(packageName))
 }
 
 async function pruneIfEmpty(dir: string): Promise<boolean> {
@@ -62,24 +54,12 @@ async function pruneIfEmpty(dir: string): Promise<boolean> {
   return true
 }
 
-async function pruneEmptyOverlayRoot(rootDir: string, isLegacy: boolean): Promise<void> {
+async function pruneEmptyOverlayRoot(rootDir: string): Promise<void> {
   if (!(await pruneIfEmpty(rootDir))) return
-  if (isLegacy) {
-    await pruneIfEmpty(dirname(rootDir))
-    return
-  }
   const overlaysParent = dirname(rootDir)
   if (await pruneIfEmpty(overlaysParent)) {
     await pruneIfEmpty(dirname(overlaysParent))
   }
-}
-
-async function isChildUnder(parentDir: string, candidateDir: string): Promise<boolean> {
-  const [realParent, realCandidate] = await Promise.all([
-    realpath(parentDir).catch(() => resolve(parentDir)),
-    realpath(candidateDir).catch(() => resolve(candidateDir)),
-  ])
-  return realCandidate !== realParent && isInside(realParent, realCandidate)
 }
 
 export async function allocateOverlayDir(profileDir: string, packageName: string): Promise<string> {
@@ -90,84 +70,58 @@ export async function allocateOverlayDir(profileDir: string, packageName: string
   return realpath(created)
 }
 
-export async function gcOverlays(
-  profileDir: string,
-  packageName: string,
-  keepDir?: string,
-  protectedDirs?: ReadonlySet<string>,
-): Promise<void> {
+export async function gcOverlays(profileDir: string, packageName: string, keepDir?: string): Promise<void> {
   const realProfileDir = await realpath(profileDir).catch(() => resolve(profileDir))
+  const pkgDir = packageOverlaysDir(realProfileDir, packageName)
+  let entries
+  try {
+    entries = await readdir(pkgDir, { withFileTypes: true })
+  } catch (error) {
+    if (isMissing(error)) return
+    throw error
+  }
+
   const resolvedKeep = keepDir === undefined
     ? undefined
     : await realpath(keepDir).catch(() => resolve(keepDir))
-  const resolvedProtected = new Set(
-    await Promise.all([...(protectedDirs ?? [])].map(dir => realpath(dir).catch(() => resolve(dir)))),
-  )
-
-  const roots = [
-    { root: overlaysRootDir(realProfileDir), pkgDir: packageOverlaysDir(realProfileDir, packageName), isLegacy: false },
-    { root: legacyOverlaysRootDir(realProfileDir), pkgDir: legacyPackageOverlaysDir(realProfileDir, packageName), isLegacy: true },
-  ]
-  for (const { root, pkgDir, isLegacy } of roots) {
-    let entries
-    try {
-      entries = await readdir(pkgDir, { withFileTypes: true })
-    } catch (error) {
-      if (isMissing(error)) continue
-      throw error
-    }
-    for (const entry of entries) {
-      const fullPath = join(pkgDir, entry.name)
-      const resolvedEntry = await realpath(fullPath).catch(() => resolve(fullPath))
-      if ((resolvedKeep !== undefined && resolvedEntry === resolvedKeep) || resolvedProtected.has(resolvedEntry)) continue
-      await rm(fullPath, { recursive: true, force: true })
-    }
-    if (await pruneIfEmpty(pkgDir)) {
-      await pruneEmptyOverlayRoot(root, isLegacy)
-    }
+  for (const entry of entries) {
+    const fullPath = join(pkgDir, entry.name)
+    const resolvedEntry = await realpath(fullPath).catch(() => resolve(fullPath))
+    if (resolvedKeep !== undefined && resolvedEntry === resolvedKeep) continue
+    await rm(fullPath, { recursive: true, force: true })
+  }
+  if (await pruneIfEmpty(pkgDir)) {
+    await pruneEmptyOverlayRoot(overlaysRootDir(realProfileDir))
   }
 }
 
 export async function gcUnreferencedOverlays(profileDir: string, activeDirs: ReadonlySet<string>): Promise<void> {
   const realProfileDir = await realpath(profileDir).catch(() => resolve(profileDir))
+  const root = overlaysRootDir(realProfileDir)
+  let pkgEntries
+  try {
+    pkgEntries = await readdir(root, { withFileTypes: true })
+  } catch (error) {
+    if (isMissing(error)) return
+    throw error
+  }
+
   const resolvedActive = new Set(
     await Promise.all([...activeDirs].map(dir => realpath(dir).catch(() => resolve(dir)))),
   )
-
-  for (const { root, isLegacy } of [
-    { root: overlaysRootDir(realProfileDir), isLegacy: false },
-    { root: legacyOverlaysRootDir(realProfileDir), isLegacy: true },
-  ]) {
-    let pkgEntries
-    try {
-      pkgEntries = await readdir(root, { withFileTypes: true })
-    } catch (error) {
-      if (isMissing(error)) continue
-      throw error
+  for (const pkgEntry of pkgEntries) {
+    if (!pkgEntry.isDirectory()) continue
+    const pkgDir = join(root, pkgEntry.name)
+    const children = await readdir(pkgDir, { withFileTypes: true }).catch(() => [])
+    for (const child of children) {
+      const fullPath = join(pkgDir, child.name)
+      const resolvedChild = await realpath(fullPath).catch(() => resolve(fullPath))
+      if (resolvedActive.has(resolvedChild)) continue
+      await rm(fullPath, { recursive: true, force: true })
     }
-    for (const pkgEntry of pkgEntries) {
-      if (!pkgEntry.isDirectory()) continue
-      const pkgDir = join(root, pkgEntry.name)
-      const children = await readdir(pkgDir, { withFileTypes: true }).catch(() => [])
-      for (const child of children) {
-        const fullPath = join(pkgDir, child.name)
-        const resolvedChild = await realpath(fullPath).catch(() => resolve(fullPath))
-        if (resolvedActive.has(resolvedChild)) continue
-        await rm(fullPath, { recursive: true, force: true })
-      }
-      await pruneIfEmpty(pkgDir)
-    }
-    await pruneEmptyOverlayRoot(root, isLegacy)
+    await pruneIfEmpty(pkgDir)
   }
-}
-
-export async function isLegacyOverlayDir(
-  profileDir: string,
-  packageName: string,
-  candidateDir: string,
-): Promise<boolean> {
-  const realProfileDir = await realpath(profileDir).catch(() => resolve(profileDir))
-  return isChildUnder(legacyPackageOverlaysDir(realProfileDir, packageName), candidateDir)
+  await pruneEmptyOverlayRoot(root)
 }
 
 export async function isManagedOverlayDir(
@@ -176,8 +130,12 @@ export async function isManagedOverlayDir(
   candidateDir: string,
 ): Promise<boolean> {
   const realProfileDir = await realpath(profileDir).catch(() => resolve(profileDir))
-  return (await isChildUnder(packageOverlaysDir(realProfileDir, packageName), candidateDir))
-    || (await isChildUnder(legacyPackageOverlaysDir(realProfileDir, packageName), candidateDir))
+  const pkgDir = packageOverlaysDir(realProfileDir, packageName)
+  const [realPkgDir, realCandidate] = await Promise.all([
+    realpath(pkgDir).catch(() => resolve(pkgDir)),
+    realpath(candidateDir).catch(() => resolve(candidateDir)),
+  ])
+  return realCandidate !== realPkgDir && isInside(realPkgDir, realCandidate)
 }
 
 function packageNameOf(specifier: unknown): string | undefined {
