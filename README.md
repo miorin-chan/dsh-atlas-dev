@@ -12,9 +12,8 @@ and can switch `@miorin/dsh-atlas-atlas` as well as other aggregate or standalon
 
 Open **Plugins → Development Modular Improvement Plan**,
 save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
-and use **Switch to local repo** or **Switch to npm** either in this panel or
-at the bottom of any manageable plugin detail page.
-For local aggregate bundles, use the member list or a sub-plugin detail page
+and use **npm / Local** in this panel or at the top of any manageable plugin detail page.
+For local aggregate bundles, use the member list or the top of a sub-plugin detail page
 to switch individual sub-plugins between local checkouts and bundled npm dependencies
 via profile-private overlays under `<profileDir>/dsh-atlas-local-dev/overlays/`.
 Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls cleanly.

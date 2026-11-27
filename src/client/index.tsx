@@ -26,6 +26,7 @@ import {
   type LocalDevOverview,
   type LocalDevRequest,
 } from '../lib/local-dev-types.js'
+import { createDetailStore } from './detail-store.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
@@ -34,6 +35,7 @@ import {
   CountPill,
   ExpandAllIcon,
   LocalDevBadge,
+  LocalDevDetailAction,
   LocalDevDetailSection,
   MemberLocalDevList,
   OpenDetailsIcon,
@@ -43,6 +45,7 @@ import { CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
 const CONFIG_SLOT = 'plugins.bundle.config'
+const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
 const DETAIL_SECTION_SLOT = 'plugins.detail.section'
 export const inject = ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms']
@@ -54,8 +57,7 @@ type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get
   configForms: Context['configForms']
 }
 type PanelProps = PluginConfigViewProps & Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess'>
-type DetailBadgeSlotProps = PluginDetailProps
-type DetailSectionSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_SECTION_SLOT>, 'useRemoteAccess'>
+type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
@@ -65,6 +67,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
+function useCanSwitch(useRemoteAccess: DetailSwitchSlotProps['useRemoteAccess']): boolean {
+  const canInstall = useRemoteAccess('pluginManager/installBundle')
+  const canRemove = useRemoteAccess('pluginManager/removeBundle')
+  return canInstall && canRemove
+}
+
 export function apply(ctx: ClientContext): void {
   const manager = ctx.remote.pluginManager
   const form = ctx.configForms.get<LocalDevConfig>(ENTRY_ID)
@@ -72,8 +80,11 @@ export function apply(ctx: ClientContext): void {
   const formSnapshot = () => form.getSnapshot()
   const updateListeners = new Set<() => void>()
   let disposed = false
+  const detailStore = createDetailStore(emitUpdate)
 
-  function emitUpdate(): void {
+  function emitUpdate(except?: string): void {
+    if (disposed) return
+    detailStore.refresh(except)
     for (const listener of updateListeners) listener()
   }
 
@@ -499,9 +510,27 @@ export function apply(ctx: ClientContext): void {
     }
     const changed = ctx.remote.$on('plugin-manager/changed', refreshFromHost)
     const reset = ctx.on('connection/reset', refreshFromHost)
+    let workspaceDir = formSnapshot().value?.localWorkspaceDir
+    const formChanged = subscribeForm(() => {
+      const next = formSnapshot().value?.localWorkspaceDir
+      if (next === workspaceDir) return
+      workspaceDir = next
+      detailStore.refresh()
+    })
     const panel = ctx.slots.inject(
       CONFIG_SLOT,
       () => ctx.slots.register({ name: CONFIG_SLOT, key: PACKAGE }, (props: PanelProps) => <DevPanel {...props} />),
+    )
+    const detailAction = ctx.slots.inject(
+      DETAIL_ACTION_SLOT,
+      () => ctx.slots.register({
+        name: DETAIL_ACTION_SLOT,
+        id: PACKAGE,
+        order: 100,
+        locale: NS,
+      }, ({ subject, t: slotT, useRemoteAccess }: DetailSwitchSlotProps & { t: DevPanelLocale }) => (
+        <LocalDevDetailAction subject={subject} store={detailStore} t={slotT} canSwitch={useCanSwitch(useRemoteAccess)} />
+      )),
     )
     const detailBadge = ctx.slots.inject(
       DETAIL_BADGE_SLOT,
@@ -509,12 +538,11 @@ export function apply(ctx: ClientContext): void {
         name: DETAIL_BADGE_SLOT,
         id: PACKAGE,
         locale: NS,
-      }, ({ subject, t: slotT }: DetailBadgeSlotProps & { t: DevPanelLocale }) => (
+      }, ({ subject, t: slotT }: PluginDetailProps & { t: DevPanelLocale }) => (
         <LocalDevBadge
           subject={subject}
-          form={form}
+          store={detailStore}
           t={slotT}
-          subscribeUpdates={subscribeUpdates}
         />
       )),
     )
@@ -524,29 +552,25 @@ export function apply(ctx: ClientContext): void {
         name: DETAIL_SECTION_SLOT,
         id: PACKAGE,
         locale: NS,
-      }, ({ subject, t: slotT, useRemoteAccess }: DetailSectionSlotProps & { t: DevPanelLocale }) => {
-        const canInstall = useRemoteAccess('pluginManager/installBundle')
-        const canRemove = useRemoteAccess('pluginManager/removeBundle')
-        return (
-          <LocalDevDetailSection
-            subject={subject}
-            form={form}
-            t={slotT}
-            canSwitch={canInstall && canRemove}
-            manager={manager}
-            resolveText={resolveText}
-            subscribeUpdates={subscribeUpdates}
-            notifyUpdate={emitUpdate}
-          />
-        )
-      }),
+      }, ({ subject, t: slotT, useRemoteAccess }: DetailSwitchSlotProps & { t: DevPanelLocale }) => (
+        <LocalDevDetailSection
+          subject={subject}
+          store={detailStore}
+          t={slotT}
+          canSwitch={useCanSwitch(useRemoteAccess)}
+          manager={manager}
+          resolveText={resolveText}
+        />
+      )),
     )
 
     return () => {
       disposed = true
       detailSection()
       detailBadge()
+      detailAction()
       panel()
+      formChanged()
       reset()
       changed()
     }

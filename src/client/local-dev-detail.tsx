@@ -13,43 +13,33 @@ import {
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
 import {
   PACKAGE,
   type BundleLocalDevStatus,
-  type LocalDevConfig,
-  type LocalDevErrorCode,
-  type LocalDevRequest,
   type MemberLocalStatus,
   type SourceMode,
 } from '../lib/local-dev-types.js'
-import { localDevErrorKey, type DevLabelKey } from './labels.js'
-import { inspectBundleLocalDev, requestLocalDev } from './local-dev-api.js'
+import type { DetailStore, SwitchRequest } from './detail-store.js'
+import { localDevErrorKey } from './labels.js'
 import { CSS } from './styles.js'
 
 export type TranslateFn = PropsLocale<'dsh-atlas-dev'>['t']
 export type ResolveTextFn = LocaleRuntime['resolveText']
 type LocalizedText = Parameters<ResolveTextFn>[0]
 
-export interface LocalDevFormStore {
-  getSnapshot(): { status: string; value?: Partial<LocalDevConfig>; writable?: boolean; revision?: number }
-  subscribe(listener: () => void): () => void
+interface LocalDevBadgeProps extends PluginDetailProps {
+  readonly store: DetailStore
+  readonly t: TranslateFn
 }
 
-export interface LocalDevBadgeProps extends PluginDetailProps {
-  readonly form: LocalDevFormStore
-  readonly t: TranslateFn
-  readonly subscribeUpdates: (listener: () => void) => () => void
-}
-
-export interface LocalDevDetailProps extends PluginDetailProps {
-  readonly form: LocalDevFormStore
-  readonly t: TranslateFn
+interface LocalDevActionProps extends LocalDevBadgeProps {
   readonly canSwitch: boolean
+}
+
+interface LocalDevDetailProps extends LocalDevActionProps {
   readonly manager?: Pick<ClientRemote['pluginManager'], 'listBundles'>
   readonly resolveText?: ResolveTextFn
-  readonly subscribeUpdates: (listener: () => void) => () => void
-  readonly notifyUpdate: () => void
 }
 
 type SubjectTarget =
@@ -264,7 +254,7 @@ export function MemberLocalDevList({
   readonly canSwitch: boolean
   readonly idPrefix: string
   readonly t: TranslateFn
-  readonly onAction: (request: LocalDevRequest) => void
+  readonly onAction: (request: SwitchRequest) => void
 }) {
   return (
     <>
@@ -326,31 +316,15 @@ export function MemberLocalDevList({
   )
 }
 
-export function LocalDevBadge({ subject, form, t, subscribeUpdates }: LocalDevBadgeProps) {
-  const configSnapshot = useSyncExternalStore(
-    listener => form.subscribe(listener),
-    () => form.getSnapshot(),
-    () => form.getSnapshot(),
-  )
-  const workspaceDir = configSnapshot.value?.localWorkspaceDir ?? ''
+function useDetail(store: DetailStore, packageName: string | undefined) {
+  const subscribe = useCallback((listener: () => void) => store.subscribe(packageName, listener), [store, packageName])
+  const getSnapshot = useCallback(() => store.getSnapshot(packageName), [store, packageName])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function LocalDevBadge({ subject, store, t }: LocalDevBadgeProps) {
   const target = subjectTarget(subject)
-  const packageName = target?.packageName
-  const [status, setStatus] = useState<BundleLocalDevStatus>()
-  const [tick, setTick] = useState(0)
-
-  useEffect(() => subscribeUpdates(() => setTick(n => n + 1)), [subscribeUpdates])
-
-  useEffect(() => {
-    if (packageName === undefined) {
-      setStatus(undefined)
-      return
-    }
-    const controller = new AbortController()
-    void inspectBundleLocalDev(packageName, controller.signal).then(response => {
-      if (!controller.signal.aborted && response.ok) setStatus(response.value)
-    })
-    return () => controller.abort()
-  }, [workspaceDir, packageName, tick])
+  const { status } = useDetail(store, target?.packageName)
 
   if (target === undefined || status === undefined || status.mode !== 'local') return null
 
@@ -377,224 +351,125 @@ export function LocalDevBadge({ subject, form, t, subscribeUpdates }: LocalDevBa
   )
 }
 
-export function LocalDevDetailSection({
-  subject,
-  form,
-  t,
-  canSwitch,
-  manager,
-  resolveText,
-  subscribeUpdates,
-  notifyUpdate,
-}: LocalDevDetailProps) {
-  const configSnapshot = useSyncExternalStore(
-    listener => form.subscribe(listener),
-    () => form.getSnapshot(),
-    () => form.getSnapshot(),
-  )
-  const workspaceDir = configSnapshot.value?.localWorkspaceDir ?? ''
+export function LocalDevDetailAction({ subject, store, t, canSwitch }: LocalDevActionProps) {
   const target = subjectTarget(subject)
-  const packageName = target?.packageName
-  const [status, setStatus] = useState<BundleLocalDevStatus>()
-  const [bundleInfo, setBundleInfo] = useState<BundleInfo>()
-  const [workingMember, setWorkingMember] = useState<string | null>()
-  const [error, setError] = useState<{ code: LocalDevErrorCode; detail?: string }>()
-  const [tick, setTick] = useState(0)
-  const sectionId = useId()
+  const { status, workingMember } = useDetail(store, target?.packageName)
+  const id = useId()
+  if (target === undefined || !status?.manageable) return null
 
-  useEffect(() => subscribeUpdates(() => setTick(n => n + 1)), [subscribeUpdates])
-
-  useEffect(() => {
-    if (packageName === undefined) {
-      setStatus(undefined)
-      setBundleInfo(undefined)
-      setError(undefined)
-      return
-    }
-    const controller = new AbortController()
-    const listPromise = target?.kind === 'bundle' && typeof manager?.listBundles === 'function'
-      ? manager.listBundles().catch(() => ({ ok: false as const }))
-      : Promise.resolve({ ok: false as const })
-    void Promise.all([
-      inspectBundleLocalDev(packageName, controller.signal),
-      listPromise,
-    ]).then(([response, listRes]) => {
-      if (controller.signal.aborted) return
-      if (response.ok) {
-        setStatus(response.value)
-        setError(undefined)
-      } else {
-        setError({ code: response.error, detail: response.detail })
-      }
-      if (listRes.ok && 'value' in listRes) {
-        setBundleInfo(listRes.value.find(item => item.name === packageName))
-      }
-    })
-    return () => controller.abort()
-  }, [workspaceDir, packageName, target?.kind, manager, tick])
-
-  if (target === undefined || packageName === undefined) return null
+  const member = target.kind === 'row' ? matchMember(status.members, target.moduleName) : undefined
+  if (target.kind === 'row' && member === undefined) return null
 
   const working = workingMember !== undefined
-
-  async function runAction(request: LocalDevRequest) {
-    if (working) return
-    setWorkingMember(request.action === 'switch-member' ? request.memberName : null)
-    setError(undefined)
-    try {
-      const response = await requestLocalDev<BundleLocalDevStatus>(request)
-      if (response.ok) {
-        setStatus(response.value)
-        notifyUpdate()
-      } else {
-        setError({ code: response.error, detail: response.detail })
-        if (packageName !== undefined) {
-          const refreshed = await inspectBundleLocalDev(packageName)
-          if (refreshed.ok) setStatus(refreshed.value)
-        }
-      }
-    } finally {
-      setWorkingMember(undefined)
-    }
-  }
-
-  if (target.kind === 'row') {
-    if (status === undefined || status.mode !== 'local') return null
-    const member = matchMember(status.members, target.moduleName)
-    if (member === undefined) return null
-    return (
-      <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={member.name}>
-        <style>{CSS}</style>
-        <div className="dsh-atlas-dev-detail-head">
-          <h4>{t('localDevTitle')}</h4>
-        </div>
-        <div
-          className="dsh-atlas-dev-feature"
-          data-local-dev-member={member.name}
-          data-local-dev-member-mode={member.mode}
-        >
-          <div className="dsh-atlas-dev-feature-info">
-            <span className="dsh-atlas-dev-feature-title">
-              {t('localSourceLabel')}: {t(member.mode === 'local' ? 'sourceLocal' : 'sourceNpm')}
-            </span>
-            {!member.available && (
-              <span className="dsh-atlas-dev-feature-meta" title={member.issue}>
-                {t('memberUnavailable')}
-              </span>
-            )}
-          </div>
-          <div className="dsh-atlas-dev-control">
-            {working && <StateDot state="ongoing" size={14} />}
-            <SourceSegmentedControl
-              id={`${sectionId}-row`}
-              value={member.mode}
-              label={t('localSourceLabel')}
-              disabled={working || !canSwitch}
-              npmDisabled={member.mode === 'local' && !member.canSwitchToNpm}
-              localDisabled={member.mode === 'npm' && !member.canSwitchToLocal}
-              localTitle={member.mode === 'npm' ? member.issue : undefined}
-              t={t}
-              onChange={next => {
-                void runAction({
-                  action: 'switch-member',
-                  packageName,
-                  memberName: member.name,
-                  mode: next,
-                })
-              }}
-            />
-          </div>
-        </div>
-        {working && <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>}
-        {status.restartRequired && <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>}
-        {error && (
-          <div role="alert">
-            <p className="dsh-atlas-dev-status" data-error="">{t(localDevErrorKey(error.code) as DevLabelKey)}</p>
-            {error.detail && <code className="dsh-atlas-dev-status">{error.detail}</code>}
-          </div>
-        )}
-      </section>
-    )
+  const source = member ?? status
+  let localTitle: string | undefined
+  if (source.mode === 'npm' && !source.canSwitchToLocal) {
+    localTitle = member === undefined
+      ? status.localCheckoutIssue ?? t('localCheckoutUnavailable')
+      : status.mode === 'npm' ? t('parentNpmHint') : member.issue
   }
 
   return (
-    <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={packageName}>
+    <div className="dsh-atlas-dev-control" data-atlas-dev-detail-source={member?.name ?? status.packageName}>
+      <style>{CSS}</style>
+      {working && <StateDot state="ongoing" size={14} />}
+      <SourceSegmentedControl
+        id={id}
+        value={source.mode}
+        label={t('localSourceLabel')}
+        disabled={working || !canSwitch}
+        npmDisabled={source.mode === 'local' && !source.canSwitchToNpm}
+        localDisabled={source.mode === 'npm' && !source.canSwitchToLocal}
+        localTitle={localTitle}
+        t={t}
+        onChange={mode => {
+          const packageName = target.packageName
+          void store.switchSource(member === undefined
+            ? { action: 'switch', packageName, mode }
+            : { action: 'switch-member', packageName, memberName: member.name, mode })
+        }}
+      />
+    </div>
+  )
+}
+
+export function LocalDevDetailSection({ subject, store, t, canSwitch, manager, resolveText }: LocalDevDetailProps) {
+  const target = subjectTarget(subject)
+  const packageName = target?.packageName
+  const { status, workingMember, inspectError, switchError, restartRequired } = useDetail(store, packageName)
+  const [bundleInfo, setBundleInfo] = useState<BundleInfo>()
+  const sectionId = useId()
+  const showMembers = target?.kind === 'bundle' && status?.manageable && status.members.length > 0
+
+  useEffect(() => {
+    if (!showMembers || typeof manager?.listBundles !== 'function') return
+    let active = true
+    void manager.listBundles().then(result => {
+      if (active && result.ok) setBundleInfo(result.value.find(item => item.name === packageName))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [showMembers, packageName, manager, status?.currentSource, status?.currentVersion])
+
+  if (target === undefined || (status?.manageable === false && switchError === undefined)) return null
+  const member = target.kind === 'row' && status !== undefined ? matchMember(status.members, target.moduleName) : undefined
+  if (target.kind === 'row' && status !== undefined && member === undefined) return null
+
+  const working = workingMember !== undefined
+  const error = switchError ?? inspectError
+  const missingCheckout = target.kind === 'bundle' && status?.mode === 'npm' && !status.localCheckoutAvailable
+  const promote = target.kind === 'bundle' && status?.mode === 'local' && status.canSwitchToLocal
+  const parentNpm = member !== undefined && status?.mode === 'npm'
+  const missingMember = member !== undefined && !member.available && !parentNpm
+  if (!showMembers && !promote && !parentNpm && !missingMember && !missingCheckout
+    && !working && !restartRequired && !error) return null
+
+  return (
+    <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={member?.name ?? target.packageName}>
       <style>{CSS}</style>
       <div className="dsh-atlas-dev-detail-head">
         <h4>{t('localDevTitle')}</h4>
+        {promote && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="dsh-atlas-dev-promote"
+            data-atlas-dev-promote={target.packageName}
+            disabled={working || !canSwitch}
+            onClick={() => { void store.switchSource({ action: 'switch', packageName: target.packageName, mode: 'local' }) }}
+          >
+            {t('switchAllToLocal')}
+          </Button>
+        )}
       </div>
-      {status === undefined && error === undefined && (
-        <p className="dsh-atlas-dev-status" role="status">{t('loading')}</p>
-      )}
-      {status !== undefined && (
-        <>
-          <div className="dsh-atlas-dev-feature" data-local-dev-mode={status.mode}>
-            <div className="dsh-atlas-dev-feature-info">
-              <span className="dsh-atlas-dev-feature-title">
-                {t('localSourceLabel')}: {t(status.mode === 'local' ? 'sourceLocal' : 'sourceNpm')}
-              </span>
-              {status.mode === 'npm' && status.localCheckoutDir !== undefined && !status.localCheckoutAvailable && (
-                <span className="dsh-atlas-dev-feature-meta" title={status.localCheckoutIssue}>
-                  {t('localCheckoutUnavailable')}
-                </span>
-              )}
-            </div>
-            <div className="dsh-atlas-dev-control">
-              {workingMember === null && <StateDot state="ongoing" size={14} />}
-              {status.mode === 'local' && status.canSwitchToLocal && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="dsh-atlas-dev-promote"
-                  data-atlas-dev-promote={packageName}
-                  disabled={working || !canSwitch}
-                  onClick={() => { void runAction({ action: 'switch', packageName, mode: 'local' }) }}
-                >
-                  {t('switchAllToLocal')}
-                </Button>
-              )}
-              <SourceSegmentedControl
-                id={`${sectionId}-bundle`}
-                value={status.mode}
-                label={t('localSourceLabel')}
-                disabled={working || !canSwitch}
-                npmDisabled={status.mode === 'local' && !status.canSwitchToNpm}
-                localDisabled={status.mode === 'npm' && !status.canSwitchToLocal}
-                localTitle={status.mode === 'npm' ? status.localCheckoutIssue : undefined}
-                t={t}
-                onChange={next => { void runAction({ action: 'switch', packageName, mode: next }) }}
-              />
-            </div>
+      {missingCheckout && <p className="dsh-atlas-dev-status" title={status.localCheckoutIssue}>{t('localCheckoutUnavailable')}</p>}
+      {parentNpm && <p className="dsh-atlas-dev-status">{t('parentNpmHint')}</p>}
+      {missingMember && <p className="dsh-atlas-dev-status" title={member.issue}>{t('memberUnavailable')}</p>}
+      {showMembers && status !== undefined && (
+        <div className="dsh-atlas-dev-detail-members">
+          <div className="dsh-atlas-dev-detail-members-head">
+            <span>{t('membersSectionTitle')}</span>
+            <CountPill status={status} />
           </div>
-
-          {status.isAggregate && status.members.length > 0 && (
-            <div className="dsh-atlas-dev-detail-members">
-              <div className="dsh-atlas-dev-detail-members-head">
-                <span>{t('membersSectionTitle')}</span>
-                <CountPill status={status} />
-              </div>
-              <div className="dsh-atlas-dev-members-body" data-atlas-dev-members-body={packageName}>
-                <MemberLocalDevList
-                  status={status}
-                  bundleInfo={bundleInfo}
-                  resolveText={resolveText}
-                  busy={working}
-                  busyMemberName={typeof workingMember === 'string' ? workingMember : undefined}
-                  canSwitch={canSwitch}
-                  idPrefix={sectionId}
-                  t={t}
-                  onAction={req => { void runAction(req) }}
-                />
-              </div>
-            </div>
-          )}
-        </>
+          <div className="dsh-atlas-dev-members-body" data-atlas-dev-members-body={target.packageName}>
+            <MemberLocalDevList
+              status={status}
+              bundleInfo={bundleInfo?.name === target.packageName ? bundleInfo : undefined}
+              resolveText={resolveText}
+              busy={working}
+              busyMemberName={typeof workingMember === 'string' ? workingMember : undefined}
+              canSwitch={canSwitch}
+              idPrefix={sectionId}
+              t={t}
+              onAction={req => { void store.switchSource(req) }}
+            />
+          </div>
+        </div>
       )}
       {working && <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>}
-      {status?.restartRequired && <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>}
+      {restartRequired && <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>}
       {error && (
         <div role="alert">
-          <p className="dsh-atlas-dev-status" data-error="">{t(localDevErrorKey(error.code) as DevLabelKey)}</p>
+          <p className="dsh-atlas-dev-status" data-error="">{t(localDevErrorKey(error.error))}</p>
           {error.detail && <code className="dsh-atlas-dev-status">{error.detail}</code>}
         </div>
       )}

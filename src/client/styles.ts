@@ -330,6 +330,7 @@ export const CSS = `
 .dsh-atlas-dev-detail-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin: 0;
 }
@@ -339,28 +340,6 @@ export const CSS = `
   line-height: 20px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-feature {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.dsh-atlas-dev-feature-info {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.dsh-atlas-dev-feature-title {
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-feature-meta {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--dsw-alias-label-tertiary);
-  overflow-wrap: anywhere;
 }
 .dsh-atlas-dev-detail-members {
   display: grid;

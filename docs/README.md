@@ -29,9 +29,10 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
 - **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装并从 npm 公共 registry 安装最新发行版（保留原 `enabled` 状态；
   不需要先配置 `localWorkspaceDir`），成功后清理过期 overlay；失败时尽最大努力恢复原安装并保留原 overlay。
-- **详情页联动**：`plugins.detail.badge` 与 `plugins.detail.section` 使用 `id: '@miorin/dsh-atlas-dev'` 注册，
-  配合 `@miorin/dsh-local-plugin-reload` 自动让渡详情徽章；
-  同时支持 `subject.kind === 'bundle'` 与本地聚合包内的 `subject.kind === 'row'`。
+- **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，
+  不按插件系列筛选。父包处于 npm 模式时，成员只显示来源并提示先切换父包。
+  `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
+  三个插槽均以 `@miorin/dsh-atlas-dev` 注册，详情徽章仍与 `@miorin/dsh-local-plugin-reload` 联动。
 
 ## 本地安装与开发检查
 
