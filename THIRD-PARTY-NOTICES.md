@@ -1,7 +1,7 @@
 # Third-party notices
 
-Atlas Local Dev uses `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5` components (`Button`, `Input`,
-`StateDot`, `Tag`, `Tooltip`, and `IconRightUpOutlineRegular`).
+Development Modular Improvement Plan uses `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5` components (`Button`,
+`Input`, `StateDot`, `Tag`, `Tooltip`, and `IconRightUpOutlineRegular`).
 
 MIT License
 

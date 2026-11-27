@@ -113,6 +113,8 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     assert.ok(meta.description.length > 0, language)
     assert.equal(meta.detail, `docs/DETAIL.${language}.md`, language)
     assert.equal(existsSync(new URL(`../${meta.detail}`, import.meta.url)), true, meta.detail)
+    if (language === 'zh') assert.equal(meta.title, '开发模块化改良计划')
+    if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }
 
   for (const dispose of effects.reverse()) dispose()

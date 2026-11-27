@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Atlas Lokale Entwicklung",
+    "title": "Modularer Verbesserungsplan für die Entwicklung",
     "description": "Installierte Pakete und Aggregat-Unterplugins zwischen npm und lokalen Arbeitskopien umschalten.",
     "detail": "docs/DETAIL.de.md"
   }

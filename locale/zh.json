@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "模块化改良计划本地开发",
+    "title": "开发模块化改良计划",
     "description": "在 npm 与本地工作区源码仓库之间切换已安装的插件包及聚合子插件。",
     "detail": "docs/DETAIL.zh.md"
   }

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Atlas ローカル開発",
+    "title": "開発のモジュール型改善計画",
     "description": "インストール済みバンドルと集約サブプラグインを npm とローカル作業ディレクトリ間で切り替えます。",
     "detail": "docs/DETAIL.ja.md"
   }
