@@ -6,10 +6,8 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { PluginConfigViewProps, PluginDetailProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   Button,
-  IconRightUpOutlineRegular,
   Input,
   StateDot,
-  Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -30,7 +28,17 @@ import {
 } from '../lib/local-dev-types.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
-import { LocalDevBadge, LocalDevDetailSection, localTagText, MemberLocalDevList } from './local-dev-detail.js'
+import {
+  BundleRowIcon,
+  ChevronArrow,
+  CountPill,
+  ExpandAllIcon,
+  LocalDevBadge,
+  LocalDevDetailSection,
+  MemberLocalDevList,
+  OpenDetailsIcon,
+  SourceSegmentedControl,
+} from './local-dev-detail.js'
 import { CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
@@ -49,6 +57,7 @@ type PanelProps = PluginConfigViewProps & Pick<PropsRuntime<typeof CONFIG_SLOT>,
 type DetailBadgeSlotProps = PluginDetailProps
 type DetailSectionSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_SECTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
+type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -76,40 +85,75 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const subscribeLocale = (listener: () => void) => ctx.locale.subscribe(listener)
   const localeSnapshot = () => ctx.locale.getSnapshot()
+  const resolveText = (text: Parameters<LocaleRuntime['resolveText']>[0]) => ctx.locale.resolveText(text)
   const getPluginNavigation = () => (typeof ctx.get === 'function' ? ctx.get('pluginNavigation') : undefined)
 
   function BundleDevRow({
     status,
+    bundleInfo,
     title,
+    idPrefix,
+    workspaceDirValid,
     busy,
+    busyTarget,
     canSwitch,
     canNavigate,
+    isExpanded,
+    onToggleExpand,
     error,
     onAction,
   }: {
     readonly status: BundleLocalDevStatus
+    readonly bundleInfo?: BundleInfo
     readonly title: string
+    readonly idPrefix: string
+    readonly workspaceDirValid: boolean
     readonly busy: boolean
+    readonly busyTarget?: BusyTarget
     readonly canSwitch: boolean
     readonly canNavigate: boolean
+    readonly isExpanded: boolean
+    readonly onToggleExpand?: () => void
     readonly error?: { readonly code: LocalDevErrorCode; readonly detail?: string }
     readonly onAction: (request: LocalDevRequest) => void
   }) {
     const canOpenBundle = status.installed && canNavigate
+    const canExpand = status.isAggregate && status.members.length > 0 && onToggleExpand !== undefined
+    const membersBodyId = `${idPrefix}-members`
+    const isRowBusy = busyTarget?.packageName === status.packageName
+    const isBundleBusy = isRowBusy && busyTarget?.memberName === undefined
+    const busyMemberName = isRowBusy ? busyTarget?.memberName : undefined
+
     return (
       <li
-        className="dsh-atlas-dev-bundle-row"
+        className="dsh-atlas-dev-row"
         data-atlas-dev-bundle={status.packageName}
         data-local-dev-mode={status.mode}
+        data-bundle-state={status.enabled ? 'on' : 'off'}
       >
-        <div className="dsh-atlas-dev-bundle-header">
-          <div className="dsh-atlas-dev-bundle-copy">
-            <div className="dsh-atlas-dev-bundle-title-row">
-              <span className="dsh-atlas-dev-bundle-title">{title}</span>
-              {status.mode === 'local' && (
-                <span className="dsh-atlas-dev-tags">
-                  <Tag tone="info" className="dsh-atlas-dev-tag">{localTagText(status, t)}</Tag>
-                </span>
+        <div className="dsh-atlas-dev-row-main">
+          <BundleRowIcon
+            src={bundleInfo?.meta?.icon || undefined}
+            size={24}
+            onPress={canExpand ? onToggleExpand : undefined}
+          />
+          <div className="dsh-atlas-dev-copy">
+            <div className="dsh-atlas-dev-label">
+              {canExpand ? (
+                <button
+                  type="button"
+                  className="dsh-atlas-dev-expand-toggle"
+                  data-atlas-dev-expand={status.packageName}
+                  aria-expanded={isExpanded}
+                  aria-controls={membersBodyId}
+                  onClick={onToggleExpand}
+                >
+                  <ChevronArrow className="dsh-atlas-dev-chevron" />
+                  <span>{title}</span>
+                  <CountPill status={status} />
+                </button>
+              ) : (
+                <span>{title}</span>
               )}
               {canOpenBundle && (
                 <Tooltip label={t('openBundleDetails', { name: title })} side="top" portal delayMs={200}>
@@ -119,78 +163,81 @@ export function apply(ctx: ClientContext): void {
                     className="dsh-atlas-dev-open"
                     data-atlas-dev-open={status.packageName}
                     aria-label={t('openBundleDetails', { name: title })}
-                    icon={<IconRightUpOutlineRegular size={12} aria-hidden />}
+                    icon={<OpenDetailsIcon />}
                     onClick={() => { getPluginNavigation()?.openBundle(status.packageName) }}
                   />
                 </Tooltip>
               )}
             </div>
-            <div className="dsh-atlas-dev-bundle-meta">
-              <code>{status.packageName}</code>
-              {status.currentVersion ? ` · v${status.currentVersion}` : ''}
-              {` · ${t(status.enabled ? 'enabled' : 'disabled')}`}
-              {status.currentSource ? ` · ${status.currentSource}` : ''}
-              {status.mode === 'npm' && status.localCheckoutIssue ? ` · ${status.localCheckoutIssue}` : ''}
-            </div>
+            {!status.enabled && (
+              <p className="dsh-atlas-dev-status">{t('disabled')}</p>
+            )}
+            {status.mode === 'npm' && workspaceDirValid && !status.localCheckoutAvailable && (
+              <p className="dsh-atlas-dev-status" title={status.localCheckoutIssue}>
+                {t('localCheckoutUnavailable')}
+              </p>
+            )}
+            {isRowBusy && (
+              <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>
+            )}
+            {status.restartRequired && (
+              <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>
+            )}
+            {error && (
+              <div role="alert">
+                <p className="dsh-atlas-dev-status" data-error="">
+                  {t(localDevErrorKey(error.code))}
+                  {error.detail ? ` (${error.detail})` : ''}
+                </p>
+              </div>
+            )}
           </div>
 
-          <div className="dsh-atlas-dev-actions">
-            {status.mode === 'npm' ? (
+          <div className="dsh-atlas-dev-control">
+            {isBundleBusy && <StateDot state="ongoing" size={14} />}
+            {status.mode === 'local' && status.canSwitchToLocal && (
               <Button
                 variant="outline"
                 size="sm"
-                className="dsh-atlas-dev-btn"
-                disabled={busy || !canSwitch || !status.canSwitchToLocal}
+                className="dsh-atlas-dev-promote"
+                data-atlas-dev-promote={status.packageName}
+                disabled={busy || !canSwitch}
                 onClick={() => onAction({ action: 'switch', packageName: status.packageName, mode: 'local' })}
               >
-                {t('switchToLocal')}
+                {t('switchAllToLocal')}
               </Button>
-            ) : (
-              <>
-                {status.canSwitchToLocal && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="dsh-atlas-dev-btn"
-                    disabled={busy || !canSwitch}
-                    onClick={() => onAction({ action: 'switch', packageName: status.packageName, mode: 'local' })}
-                  >
-                    {t('switchAllToLocal')}
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="dsh-atlas-dev-btn"
-                  disabled={busy || !canSwitch || !status.canSwitchToNpm}
-                  onClick={() => onAction({ action: 'switch', packageName: status.packageName, mode: 'npm' })}
-                >
-                  {t('switchToNpm')}
-                </Button>
-              </>
             )}
+            <SourceSegmentedControl
+              id={`${idPrefix}-source`}
+              value={status.mode}
+              label={t('sourceControlLabel', { name: title })}
+              disabled={busy || !canSwitch}
+              npmDisabled={status.mode === 'local' && !status.canSwitchToNpm}
+              localDisabled={status.mode === 'npm' && !status.canSwitchToLocal}
+              localTitle={status.mode === 'npm' ? status.localCheckoutIssue : undefined}
+              t={t}
+              onChange={next => onAction({ action: 'switch', packageName: status.packageName, mode: next })}
+            />
           </div>
         </div>
 
-        {status.isAggregate && status.mode === 'local' && status.members.length > 0 && (
-          <MemberLocalDevList
-            status={status}
-            busy={busy}
-            canSwitch={canSwitch}
-            t={t}
-            onAction={onAction}
-          />
-        )}
-
-        {status.restartRequired && (
-          <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>
-        )}
-        {error && (
-          <div role="alert">
-            <p className="dsh-atlas-dev-status" data-error="">
-              {t(localDevErrorKey(error.code))}
-              {error.detail ? ` (${error.detail})` : ''}
-            </p>
+        {canExpand && isExpanded && (
+          <div
+            id={membersBodyId}
+            className="dsh-atlas-dev-members-body"
+            data-atlas-dev-members-body={status.packageName}
+          >
+            <MemberLocalDevList
+              status={status}
+              bundleInfo={bundleInfo}
+              resolveText={resolveText}
+              busy={busy}
+              busyMemberName={busyMemberName}
+              canSwitch={canSwitch}
+              idPrefix={idPrefix}
+              t={t}
+              onAction={onAction}
+            />
           </div>
         )}
       </li>
@@ -212,10 +259,12 @@ export function apply(ctx: ClientContext): void {
     const [bundleMeta, setBundleMeta] = useState<ReadonlyMap<string, BundleInfo>>(() => new Map())
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<{ readonly code: LocalDevErrorCode; readonly detail?: string }>()
-    const [switching, setSwitching] = useState(false)
+    const [busyTarget, setBusyTarget] = useState<BusyTarget>()
     const [switchError, setSwitchError] = useState<{ readonly packageName: string; readonly code: LocalDevErrorCode; readonly detail?: string }>()
+    const [expandedBundles, setExpandedBundles] = useState<Readonly<Record<string, true>>>({})
     const [tick, setTick] = useState(0)
     const pathId = useId()
+    const listId = useId()
 
     useEffect(() => subscribeUpdates(() => setTick(n => n + 1)), [])
 
@@ -249,7 +298,7 @@ export function apply(ctx: ClientContext): void {
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
     const canSwitch = canInstall && canRemove
-    const busy = saving || switching
+    const busy = saving || busyTarget !== undefined
 
     async function saveWorkspaceDir() {
       const trimmed = workspaceDir.trim()
@@ -277,58 +326,63 @@ export function apply(ctx: ClientContext): void {
 
     async function runAction(request: LocalDevRequest) {
       if (busy || !canSwitch) return
-      setSwitching(true)
+      const pkgName = 'packageName' in request ? request.packageName : PACKAGE
+      setBusyTarget({
+        packageName: pkgName,
+        ...(request.action === 'switch-member' ? { memberName: request.memberName } : {}),
+      })
       setSwitchError(undefined)
       try {
         const response = await requestLocalDev<BundleLocalDevStatus>(request)
         if (!response.ok) {
-          const pkgName = 'packageName' in request ? request.packageName : PACKAGE
           setSwitchError({ packageName: pkgName, code: response.error, detail: response.detail })
         } else {
           emitUpdate()
         }
       } finally {
-        setSwitching(false)
+        setBusyTarget(undefined)
       }
     }
 
     const resolveTitle = (packageName: string): string => {
       const info = bundleMeta.get(packageName)
-      return info?.meta?.title ? ctx.locale.resolveText(info.meta.title) : packageName
+      return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
     const canNavigate = typeof getPluginNavigation()?.openBundle === 'function'
     const allBundles = overview?.bundles ?? []
-    const aggregateBundles = allBundles.filter(item => item.isAggregate)
-    const standaloneBundles = allBundles.filter(item => !item.isAggregate)
+    const expandablePackages = allBundles
+      .filter(item => item.isAggregate && item.members.length > 0)
+      .map(item => item.packageName)
+    const allExpanded = expandablePackages.length > 0 && expandablePackages.every(pkg => Boolean(expandedBundles[pkg]))
 
-    const renderGroup = (title: string, items: readonly BundleLocalDevStatus[], key: string) => {
-      if (items.length === 0) return null
-      return (
-        <section key={key}>
-          <h5 className="dsh-atlas-dev-group-title">{title}</h5>
-          <ul className="dsh-atlas-dev-list" data-atlas-dev-group={key}>
-            {items.map(status => (
-              <BundleDevRow
-                key={status.packageName}
-                status={status}
-                title={resolveTitle(status.packageName)}
-                busy={busy}
-                canSwitch={canSwitch}
-                canNavigate={canNavigate}
-                error={switchError?.packageName === status.packageName ? switchError : undefined}
-                onAction={req => { void runAction(req) }}
-              />
-            ))}
-          </ul>
-        </section>
-      )
+    const toggleExpanded = (packageName: string) => {
+      setExpandedBundles(prev => {
+        const next = { ...prev }
+        if (next[packageName]) delete next[packageName]
+        else next[packageName] = true
+        return next
+      })
     }
+
+    const toggleExpandAll = () => {
+      if (expandablePackages.length === 0) return
+      if (allExpanded) {
+        setExpandedBundles({})
+        return
+      }
+      const next: Record<string, true> = {}
+      for (const pkg of expandablePackages) next[pkg] = true
+      setExpandedBundles(next)
+    }
+
+    const showWorkspaceHelp = !pathValid
+      || Boolean(overview?.workspaceDirIssue)
+      || workspaceDir.trim() === ''
+      || pathDirty
 
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
-        <h4 className="dsh-atlas-dev-head">{t('localDevTitle')}</h4>
-
-        <section className="dsh-atlas-dev-workspace" aria-busy={busy}>
+        <section className="dsh-atlas-dev-workspace" aria-busy={saving}>
           <label className="dsh-atlas-dev-field-label" htmlFor={pathId}>{t('localWorkspaceDir')}</label>
           <div className="dsh-atlas-dev-path-row">
             <Input
@@ -358,9 +412,13 @@ export function apply(ctx: ClientContext): void {
             >
               {t('saveWorkspaceDir')}
             </Button>
-            {busy && <StateDot state="ongoing" size={14} />}
+            {saving && <StateDot state="ongoing" size={14} />}
           </div>
-          <p id={`${pathId}-help`} className="dsh-atlas-dev-status" data-error={!pathValid || overview?.workspaceDirIssue ? '' : undefined}>
+          <p
+            id={`${pathId}-help`}
+            className={showWorkspaceHelp ? 'dsh-atlas-dev-status' : 'dsh-atlas-dev-sr-only'}
+            data-error={!pathValid || overview?.workspaceDirIssue ? '' : undefined}
+          >
             {!pathValid
               ? t('invalidWorkspaceDir')
               : overview?.workspaceDirIssue ?? t('localWorkspaceDirHelp')}
@@ -370,26 +428,55 @@ export function apply(ctx: ClientContext): void {
           {saveFailed && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t('localDevApplyFailed')}</p>}
         </section>
 
-        {switching && (
-          <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>
-        )}
+        <div className="dsh-atlas-dev-heading-row">
+          <h4 className="dsh-atlas-dev-heading" id={listId}>{t('installedBundles')}</h4>
+          {expandablePackages.length > 0 && (
+            <Tooltip label={t(allExpanded ? 'collapseAll' : 'expandAll')} side="right" portal delayMs={300} focusDelayMs={300}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="dsh-atlas-dev-expand-all"
+                data-atlas-dev-expand-all=""
+                aria-label={t(allExpanded ? 'collapseAll' : 'expandAll')}
+                icon={<ExpandAllIcon expanded={allExpanded} />}
+                onClick={toggleExpandAll}
+              />
+            </Tooltip>
+          )}
+        </div>
 
         {loading && overview === undefined ? (
           <p className="dsh-atlas-dev-status" role="status">{t('loading')}</p>
         ) : loadError && overview === undefined ? (
           <div role="alert">
             <p className="dsh-atlas-dev-status" data-error="">{t('loadFailed')}</p>
-            <Button variant="outline" size="sm" className="dsh-atlas-dev-btn" onClick={() => emitUpdate()}>
+            <Button variant="outline" size="sm" className="dsh-atlas-dev-retry" onClick={() => emitUpdate()}>
               {t('retry')}
             </Button>
           </div>
         ) : allBundles.length === 0 ? (
           <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
         ) : (
-          <div data-atlas-dev-bundles="">
-            {renderGroup(t('standaloneBundles'), standaloneBundles, 'standalone')}
-            {renderGroup(t('aggregateBundles'), aggregateBundles, 'aggregates')}
-          </div>
+          <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
+            {allBundles.map((status, index) => (
+              <BundleDevRow
+                key={status.packageName}
+                status={status}
+                bundleInfo={bundleMeta.get(status.packageName)}
+                title={resolveTitle(status.packageName)}
+                idPrefix={`${listId}-b-${index}`}
+                workspaceDirValid={overview?.workspaceDirValid ?? false}
+                busy={busy}
+                busyTarget={busyTarget}
+                canSwitch={canSwitch}
+                canNavigate={canNavigate}
+                isExpanded={status.isAggregate && status.members.length > 0 && Boolean(expandedBundles[status.packageName])}
+                onToggleExpand={status.isAggregate && status.members.length > 0 ? () => toggleExpanded(status.packageName) : undefined}
+                error={switchError?.packageName === status.packageName ? switchError : undefined}
+                onAction={req => { void runAction(req) }}
+              />
+            ))}
+          </ul>
         )}
       </div>
     )
@@ -446,6 +533,8 @@ export function apply(ctx: ClientContext): void {
             form={form}
             t={slotT}
             canSwitch={canInstall && canRemove}
+            manager={manager}
+            resolveText={resolveText}
             subscribeUpdates={subscribeUpdates}
             notifyUpdate={emitUpdate}
           />

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { createElement } from 'react'
-import { act, create } from 'react-test-renderer'
+import { act, create, type ReactTestInstance } from 'react-test-renderer'
 
 let registration: { id: string; factory: (require: (id: string) => unknown) => { inject: string[]; apply: (ctx: unknown) => void } }
 ;(globalThis as Record<string, unknown>).window = {
@@ -14,6 +14,13 @@ delete (globalThis as Record<string, unknown>).window
 assert.equal(registration!.id, '@miorin/dsh-atlas-dev')
 
 const testRequire = createRequire(import.meta.url)
+
+interface StubSegmentOption {
+  readonly value: string
+  readonly label: string
+  readonly disabled?: boolean
+  readonly title?: string
+}
 
 const testPrimitivesStub = {
   Button: ({
@@ -28,11 +35,56 @@ const testPrimitivesStub = {
     'data-button-size': size,
     ...rest,
   }, icon as never, children as never),
-  IconRightUpOutlineRegular: (props: Record<string, unknown>) => createElement('svg', props),
+  IconChevronRightOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevron-right', ...props }),
+  IconChevronsUpDownOutlineMedium: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevrons-up-down', ...props }),
+  IconRightUpOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'right-up', ...props }),
   Input: ({
     className,
     ...rest
   }: Record<string, unknown>) => createElement('span', { className, 'data-primitive-input': '' }, createElement('input', rest)),
+  PluginArtworkDefault: (props: Record<string, unknown>) => createElement('svg', { 'data-artwork': 'default', ...props }),
+  PluginArtworkSubagent: (props: Record<string, unknown>) => createElement('svg', { 'data-artwork': 'subagent', ...props }),
+  SegmentedControl: ({
+    id,
+    value,
+    options,
+    onChange,
+    label,
+    disabled,
+    className,
+  }: {
+    id: string
+    value: string
+    options: readonly StubSegmentOption[]
+    onChange: (next: string) => void
+    label: string
+    disabled?: boolean
+    className?: string
+  }) => createElement(
+    'div',
+    {
+      role: 'tablist',
+      id,
+      'aria-label': label,
+      'data-segmented-value': value,
+      className,
+    },
+    options.map(option => createElement('button', {
+      key: option.value,
+      type: 'button',
+      role: 'tab',
+      id: `${id}-${option.value}`,
+      'data-segment-value': option.value,
+      'aria-selected': option.value === value,
+      disabled: Boolean(disabled || option.disabled),
+      title: option.title,
+      onClick: () => {
+        if (!disabled && !option.disabled && option.value !== value) {
+          onChange(option.value)
+        }
+      },
+    }, option.label)),
+  ),
   StateDot: ({ state, size, className }: Record<string, unknown>) => createElement('span', {
     'data-state-dot': state,
     'data-state-dot-size': size,
@@ -52,6 +104,12 @@ const testPrimitivesStub = {
 }
 
 const plugin = registration!.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? testPrimitivesStub : testRequire(id))
+
+function textContent(node: ReactTestInstance): string {
+  return node.children
+    .map(child => (typeof child === 'string' ? child : textContent(child)))
+    .join('')
+}
 
 test('declares services, registers slots and 8 locales, and disposes cleanly', () => {
   const effects: Array<() => void> = []
@@ -195,6 +253,33 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
                   ],
                   membersReady: true,
                 },
+                {
+                  packageName: '@miorin/dsh-atlas-session',
+                  installed: true,
+                  enabled: false,
+                  official: false,
+                  isAggregate: true,
+                  manageable: true,
+                  mode: 'npm',
+                  currentSource: '@miorin/dsh-atlas-session@0.1.0',
+                  currentVersion: '0.1.0',
+                  canSwitchToLocal: true,
+                  canSwitchToNpm: false,
+                  localCheckoutAvailable: true,
+                  members: [
+                    {
+                      name: '@miorin/dsh-next-actions',
+                      checkoutDir: '/repos/dsh-next-actions',
+                      available: true,
+                      bundledAvailable: true,
+                      mode: 'npm',
+                      canSwitchToLocal: false,
+                      canSwitchToNpm: false,
+                      version: '0.1.9',
+                    },
+                  ],
+                  membersReady: true,
+                },
               ],
             },
           }
@@ -212,7 +297,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
             value: {
               packageName: body.packageName,
               installed: true,
-              enabled: true,
+              enabled: !isSession,
               official: false,
               isAggregate: isList || isSession,
               manageable: true,
@@ -331,8 +416,22 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
           return {
             ok: true,
             value: [
-              { name: '@miorin/dsh-atlas-atlas', meta: { title: 'Atlas Manager' } },
-              { name: '@miorin/dsh-atlas-list', meta: { title: 'List Atlas' } },
+              { name: '@miorin/dsh-atlas-atlas', meta: { title: 'Atlas Manager', icon: 'data:image/svg+xml,atlas' }, rows: [] },
+              {
+                name: '@miorin/dsh-atlas-list',
+                meta: { title: 'List Atlas' },
+                rows: [
+                  { rowId: 'watched', moduleName: '@miorin/dsh-watched-sessions', meta: { title: 'Watched Sessions', icon: 'data:image/svg+xml,watched' } },
+                  { rowId: 'draft', moduleName: '@miorin/dsh-session-draft', meta: { title: 'Session Draft' } },
+                ],
+              },
+              {
+                name: '@miorin/dsh-atlas-session',
+                meta: { title: 'Session Atlas' },
+                rows: [
+                  { rowId: 'next', moduleName: '@miorin/dsh-next-actions', meta: { title: 'Next Actions' } },
+                ],
+              },
             ],
           }
         },
@@ -342,7 +441,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     configForms: { get: () => form },
     locale: {
       bind: () => (key: string) => key,
-      resolveText: (text: unknown) => String(text),
+      resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
       register: () => () => {},
       subscribe: () => () => {},
       getSnapshot: () => 'en',
@@ -378,7 +477,10 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     })
     assert.equal(summaryView!.toJSON(), null)
 
-    // Panel renders workspace path editor, @miorin/dsh-atlas-atlas, and @miorin/dsh-atlas-list.
+    // Panel renders workspace path editor, @miorin/dsh-atlas-atlas, @miorin/dsh-atlas-list, and @miorin/dsh-atlas-session without raw link paths.
+    const pageText = textContent(pageView!.root)
+    assert.equal(pageText.includes('link:/repos'), false)
+
     const input = pageView!.root.findByType('input')
     assert.equal(input.props.value, '/repos')
     await act(async () => {
@@ -395,9 +497,71 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     })
     assert.deepEqual(mutations, [[{ op: 'set', path: ['localWorkspaceDir'], value: '/next-repos' }]])
 
+    // Icons render custom SVG URLs when available and fall back to PluginArtworkDefault otherwise.
+    const atlasRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-atlas' })
+    assert.equal(atlasRow.findByType('img').props.src, 'data:image/svg+xml,atlas')
+    const listRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-list' })
+    assert.ok(listRow.findByProps({ 'data-artwork': 'default' }))
+    assert.equal(textContent(listRow.findByProps({ className: 'dsh-atlas-dev-count' })), '1/2')
+
+    const sessionRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-session' })
+    assert.equal(sessionRow.props['data-bundle-state'], 'off')
+
     // Open-bundle jump arrow triggers pluginNavigation.openBundle.
     pageView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-atlas' }).props.onClick()
     assert.deepEqual(openedBundles, ['@miorin/dsh-atlas-atlas'])
+
+    // Members start collapsed and expand individually or via expand-all.
+    assert.equal(pageView!.root.findAllByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-list' }).length, 0)
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-atlas-dev-expand': '@miorin/dsh-atlas-list' }).props.onClick()
+    })
+    const listBody = pageView!.root.findByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-list' })
+    const watchedMemberRow = listBody.findByProps({ 'data-local-dev-member': '@miorin/dsh-watched-sessions' })
+    assert.equal(textContent(watchedMemberRow.findByProps({ className: 'dsh-atlas-dev-member-title' })), 'Watched Sessions')
+    assert.equal(watchedMemberRow.findByType('img').props.src, 'data:image/svg+xml,watched')
+    const draftMemberRow = listBody.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
+    assert.ok(draftMemberRow.findByProps({ 'data-artwork': 'subagent' }))
+
+    // Master expand-all expands remaining aggregates, then collapses all when pressed again.
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-atlas-dev-expand-all': '' }).props.onClick()
+    })
+    const sessionBody = pageView!.root.findByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-session' })
+    assert.equal(sessionBody.findAllByProps({ role: 'tablist' }).length, 0)
+    assert.ok(sessionBody.findAll(n => n.type === 'p' && n.children.includes('parentNpmHint')).length > 0)
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-atlas-dev-expand-all': '' }).props.onClick()
+    })
+    assert.equal(pageView!.root.findAllByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-list' }).length, 0)
+    assert.equal(pageView!.root.findAllByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-session' }).length, 0)
+
+    // Bundle-level SegmentedControl & Promote-all switches fire expected requests.
+    await act(async () => {
+      atlasRow.findByProps({ 'data-segment-value': 'local' }).props.onClick()
+    })
+    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-atlas' && req.mode === 'local'))
+
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-atlas-dev-promote': '@miorin/dsh-atlas-list' }).props.onClick()
+    })
+    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-list' && req.mode === 'local'))
+
+    // Re-expand list after promote test to verify member switch from pageView.
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-atlas-dev-expand': '@miorin/dsh-atlas-list' }).props.onClick()
+    })
+    await act(async () => {
+      pageView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
+        .findByProps({ 'data-segment-value': 'local' })
+        .props.onClick()
+    })
+    assert.ok(fetchRequests.some(req =>
+      req.action === 'switch-member'
+      && req.packageName === '@miorin/dsh-atlas-list'
+      && req.memberName === '@miorin/dsh-session-draft'
+      && req.mode === 'local',
+    ))
 
     // Detail slots render for @miorin/dsh-atlas-atlas, aggregates, and row subjects, but return null for self (@miorin/dsh-atlas-dev).
     await act(async () => {
@@ -454,9 +618,10 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     })
 
     assert.equal(selfDetailView!.toJSON(), null)
-    assert.ok(atlasDetailView!.root.findByProps({ 'data-atlas-local-dev-section': '@miorin/dsh-atlas-atlas' }))
+    const atlasSection = atlasDetailView!.root.findByProps({ 'data-atlas-local-dev-section': '@miorin/dsh-atlas-atlas' })
+    fetchRequests.length = 0
     await act(async () => {
-      atlasDetailView!.root.findByProps({ className: 'dsh-atlas-dev-btn' }).props.onClick()
+      atlasSection.findByProps({ 'data-segment-value': 'local' }).props.onClick()
     })
     assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-atlas' && req.mode === 'local'))
 
@@ -464,7 +629,8 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.deepEqual(badgeTag.children, ['localSourceTag (1/2)'])
 
     const draftRow = listDetailView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
-    await act(async () => { draftRow.findByProps({ className: 'dsh-atlas-dev-btn' }).props.onClick() })
+    assert.ok(textContent(draftRow).includes('Session Draft'))
+    await act(async () => { draftRow.findByProps({ 'data-segment-value': 'local' }).props.onClick() })
     assert.ok(fetchRequests.some(req =>
       req.action === 'switch-member'
       && req.packageName === '@miorin/dsh-atlas-list'
@@ -473,13 +639,13 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     ))
 
     const npmMemberItem = npmDetailView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-next-actions' })
-    assert.equal(npmMemberItem.findAllByProps({ className: 'dsh-atlas-dev-btn' }).length, 0)
+    assert.equal(npmMemberItem.findAllByProps({ role: 'tablist' }).length, 0)
     assert.ok(npmDetailView!.root.findAll(n => n.type === 'p' && n.children.includes('parentNpmHint')).length > 0)
     assert.equal(npmRowDetailView!.toJSON(), null)
 
     assert.ok(rowBadgeView!.root.findByProps({ 'data-atlas-local-badges': '@miorin/dsh-watched-sessions' }))
     const rowFeature = rowDetailView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-watched-sessions' })
-    await act(async () => { rowFeature.findByProps({ className: 'dsh-atlas-dev-btn' }).props.onClick() })
+    await act(async () => { rowFeature.findByProps({ 'data-segment-value': 'npm' }).props.onClick() })
     assert.ok(fetchRequests.some(req =>
       req.action === 'switch-member'
       && req.packageName === '@miorin/dsh-atlas-list'

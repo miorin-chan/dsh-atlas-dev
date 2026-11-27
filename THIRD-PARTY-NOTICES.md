@@ -1,7 +1,9 @@
 # Third-party notices
 
 Development Modular Improvement Plan uses `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5` components (`Button`,
-`Input`, `StateDot`, `Tag`, `Tooltip`, and `IconRightUpOutlineRegular`).
+`Input`, `SegmentedControl`, `StateDot`, `Tag`, `Tooltip`, `PluginArtworkDefault`, `PluginArtworkSubagent`,
+`IconChevronRightOutlineRegular`, `IconChevronsUpDownOutlineMedium`, and `IconRightUpOutlineRegular`).
+Its collapse-all inward chevron icon mirrors `IconChevronsUpDownOutlineMedium` from the same package.
 
 MIT License
 
