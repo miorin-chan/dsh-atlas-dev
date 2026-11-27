@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Développement local Atlas",
+    "description": "Basculez les paquets installés et les sous-plugins d'agrégats entre npm et vos dépôts locaux.",
+    "detail": "docs/DETAIL.fr.md"
+  }
+}

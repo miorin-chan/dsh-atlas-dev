@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Desarrollo local de Atlas",
+    "description": "Alterna paquetes instalados y subplugins de agregados entre npm y repositorios locales.",
+    "detail": "docs/DETAIL.es.md"
+  }
+}

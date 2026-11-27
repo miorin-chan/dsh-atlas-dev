@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Atlas Local Dev",
+    "description": "Switch installed bundles and aggregate sub-plugins between npm and local workspace checkouts.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

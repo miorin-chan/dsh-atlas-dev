@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Desenvolvimento local Atlas",
+    "description": "Alterne pacotes instalados e subplugins de agregados entre npm e repositórios locais.",
+    "detail": "docs/DETAIL.pt.md"
+  }
+}

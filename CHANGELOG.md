@@ -1,0 +1,8 @@
+# 版本日志
+
+## 未发布
+
+- 从 `@miorin/dsh-atlas-atlas` 拆分为独立的开发者插件 `@miorin/dsh-atlas-dev`。
+- 支持切换 `@miorin/dsh-atlas-atlas`、聚合插件包及独立插件包在 npm 与本地工作区源码仓库之间的来源。
+- 支持上级聚合包处于本地模式时对单个子插件在本地检出与随包 npm 依赖间分别切换，
+  并通过 `<profileDir>/dsh-atlas-local-dev/overlays/` 组装混合或全本地 overlay。

@@ -1,0 +1,45 @@
+# 模块化改良计划本地开发与验证
+
+[使用说明](../README.zh.md)介绍插件安装、工作区路径配置及来源切换入口。
+
+## 定位与边界
+
+- `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
+- Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
+  启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
+- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换 `@miorin/dsh-atlas-atlas`、
+  各 `dsh.aggregate` 聚合包及普通独立插件包的来源。
+
+## 无状态切换与 Overlay 组装
+
+Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提供 `overview`、`inspect`、
+`switch` 与 `switch-member` 四个动作：
+
+- **无状态单一事实源**：直接读取 DSH 的 `BundleInfo.source`（`link:` 判定为 `local`，
+  registry 判定为 `npm`）及已安装聚合包 `node_modules/<member>` 软链真实路径判定当前状态，不在磁盘写入 `state.json`。
+- **切换到本地（`mode: 'local'`）**：
+  - 独立插件包直接链接 `link:<localWorkspaceDir>/<basename>`；
+  - 聚合包在全部成员均已本地检出时，
+    在 `<profileDir>/dsh-atlas-local-dev/overlays/<safePkg>/overlay-*` 合成全本地 overlay；
+    若部分成员仅存在于聚合包自带依赖中，也可先直接链接 `link:<localWorkspaceDir>/<basename>`，
+    随后再用 **全部切到本地** 升级为全本地 overlay。
+- **上级本地门控的逐成员切换（`switch-member`）**：仅当聚合包本身处于 `local` 模式时开放；
+  将单个成员切到 `local` 会合成混合 overlay（本地成员链向 `<localWorkspaceDir>/<member>`，
+  其余 `npm` 成员链向 `<localWorkspaceDir>/<basename>/node_modules` 中的随包依赖）；
+  当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
+- **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装并从 npm 公共 registry 安装最新发行版（保留原 `enabled` 状态；
+  不需要先配置 `localWorkspaceDir`），成功后清理过期 overlay；失败时尽最大努力恢复原安装并保留原 overlay。
+- **详情页联动**：`plugins.detail.badge` 与 `plugins.detail.section` 使用 `id: '@miorin/dsh-atlas-dev'` 注册，
+  配合 `@miorin/dsh-local-plugin-reload` 自动让渡详情徽章；
+  同时支持 `subject.kind === 'bundle'` 与本地聚合包内的 `subject.kind === 'row'`。
+
+## 本地安装与开发检查
+
+```sh
+pnpm install --frozen-lockfile
+npm test
+npm run check
+```
+
+从工作区根目录运行 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`。
+开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。

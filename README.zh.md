@@ -1,0 +1,19 @@
+# 模块化改良计划本地开发
+
+[English](README.md)
+
+在不修改源码目录的前提下，
+将 DeepSeek Harness 当前 profile 中已安装的插件包与聚合子插件在 npm 与本地工作区源码仓库之间切换。
+在开发用的 profile 中打开 **插件 → 添加插件** 选择本目录，或输入 `@miorin/dsh-atlas-dev` 安装。
+
+需要 DeepSeek Harness `0.2.2-rc.5` 或更新版本。
+由于 `@miorin/dsh-atlas-dev` 独立于所有模块化改良计划聚合包之外，它只保护自身不被替换，
+因此可以直接切换 `@miorin/dsh-atlas-atlas` 总控卡及其他聚合包或独立插件包的来源。
+
+打开 **插件 → 模块化改良计划本地开发**，保存存放同级插件仓库的绝对路径（例如 `/work/plugins`），
+即可在本面板或任意可管理插件的详情页底部使用 **切换到本地仓库** 或 **切换到 npm**。
+对于处于本地模式的聚合包，可在成员列表或子插件行详情页按需将单个子插件在本地检出与随包 npm 依赖之间切换，
+所有混合或全本地 overlay 均合成于 `<profileDir>/dsh-atlas-local-dev/overlays/`。
+在 **插件** 页停用本插件即可移除全部本地开发切换控制。
+
+[开发与验证](docs/README.md)

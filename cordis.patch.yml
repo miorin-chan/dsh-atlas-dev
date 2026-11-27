@@ -1,0 +1,4 @@
+# The Host owns the workspace path config and local-dev route. The Client renders the dev panel and detail controls.
+- insert:
+    - id: dsh-atlas-dev
+      name: '@miorin/dsh-atlas-dev'

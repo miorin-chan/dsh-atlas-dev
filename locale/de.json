@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Atlas Lokale Entwicklung",
+    "description": "Installierte Pakete und Aggregat-Unterplugins zwischen npm und lokalen Arbeitskopien umschalten.",
+    "detail": "docs/DETAIL.de.md"
+  }
+}
