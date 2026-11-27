@@ -16,8 +16,14 @@ without circular self-replacement.
 
 - `README.md` is for users: installation, usage, and limits.
   Provide `README.zh.md` as its Chinese version.
-- `CHANGELOG.md` records changes for developers.
-- [docs/README.md](docs/README.md) records the architecture, overlay layout, build steps, and verification.
+- [DESIGN.md](DESIGN.md) is the product design entry point.
+  Read it before changing product behavior.
+  It explains the user problem, intended experience, scope, and observable success criteria.
+- Keep implementation contracts, proposals, and verification records separate from the product design
+  in [docs/README.md](docs/README.md) (verification records say what was actually tested).
+- `CHANGELOG.md` records changes by version.
+  Keep progress, schedules, and debugging notes in task records.
+  Before closing a task, update the product design with approved decisions and link back to it.
 - [src/lib/local-dev-service.ts](src/lib/local-dev-service.ts)
   and [src/lib/overlay-builder.ts](src/lib/overlay-builder.ts) implement stateless local/npm switching
   and per-member overlay assembly under `<profileDir>/dsh-atlas-local-dev/overlays/`.
