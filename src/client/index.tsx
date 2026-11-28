@@ -528,31 +528,23 @@ export function apply(ctx: ClientContext): void {
     )
     const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, () => {
       useSyncExternalStore(subscribeLocale, localeSnapshot)
-      const id = useId()
       const navigation = getPluginNavigation()
       if (typeof navigation?.openBundle !== 'function') return null
       return (
         <>
           <style>{SHORTCUT_CSS}</style>
-          <button
-            type="button"
-            className="dsh-atlas-dev-shortcut"
-            data-atlas-dev-shortcut=""
-            aria-labelledby={`${id}-title`}
-            aria-describedby={`${id}-description`}
-            onClick={() => navigation.openBundle(PACKAGE)}
-          >
-            <span className="dsh-atlas-dev-shortcut-icon" aria-hidden="true">
-              <img src={devIcon} width={24} height={24} alt="" />
-            </span>
-            <span className="dsh-atlas-dev-shortcut-copy">
-              <span id={`${id}-title`} className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
-              <span id={`${id}-description`} className="dsh-atlas-dev-shortcut-description">
-                {t('devBundleDescription')}
-              </span>
-            </span>
-            <span className="dsh-atlas-dev-shortcut-open" aria-hidden="true"><OpenDetailsIcon /></span>
-          </button>
+          <Tooltip label={t('devBundleDescription')} side="top" portal delayMs={300} focusDelayMs={300}>
+            <button
+              type="button"
+              className="dsh-atlas-dev-shortcut"
+              data-atlas-dev-shortcut=""
+              onClick={() => navigation.openBundle(PACKAGE)}
+            >
+              <img src={devIcon} width={16} height={16} alt="" />
+              <span className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
+              <span className="dsh-atlas-dev-shortcut-open" aria-hidden="true"><OpenDetailsIcon /></span>
+            </button>
+          </Tooltip>
         </>
       )
     })

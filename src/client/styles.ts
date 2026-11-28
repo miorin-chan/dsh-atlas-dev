@@ -434,73 +434,53 @@ export const CSS = `
 }
 `
 
-// The Atlas manager shortcut renders inside the dsh-atlas-atlas detail page, where CSS is absent.
-// It mirrors the manager rows' icon tile, title, status line, and open-details affordance.
+// The Atlas manager shortcut renders inside the dsh-atlas-atlas list heading row, where CSS is absent.
+// It follows that page's quiet heading actions and the rows' open-details arrow.
 export const SHORTCUT_CSS = `
 .dsh-atlas-dev-shortcut {
   box-sizing: border-box;
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 24px;
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin: 0 0 18px;
-  padding: 10px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent);
-  color: var(--dsw-alias-label-primary);
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
-  text-align: start;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease;
 }
-.dsh-atlas-dev-shortcut-icon {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent);
-}
-.dsh-atlas-dev-shortcut-icon > img {
-  width: 24px;
-  height: 24px;
+.dsh-atlas-dev-shortcut > img {
+  flex: none;
+  width: 16px;
+  height: 16px;
   object-fit: contain;
 }
-.dsh-atlas-dev-shortcut-copy {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
 .dsh-atlas-dev-shortcut-title {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-shortcut-description {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--dsw-alias-label-tertiary);
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dsh-atlas-dev-shortcut-open {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  color: var(--dsw-alias-label-secondary);
+  width: 20px;
+  height: 20px;
   opacity: 0.55;
   transition: opacity 120ms ease, color 120ms ease;
 }
 @media (hover: hover) {
   .dsh-atlas-dev-shortcut:hover {
-    border-color: var(--dsw-alias-border-l1);
+    color: var(--dsw-alias-label-primary);
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .dsh-atlas-dev-shortcut:hover .dsh-atlas-dev-shortcut-open {
@@ -509,6 +489,7 @@ export const SHORTCUT_CSS = `
   }
 }
 .dsh-atlas-dev-shortcut:active {
+  color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-active);
 }
 .dsh-atlas-dev-shortcut:focus-visible {
