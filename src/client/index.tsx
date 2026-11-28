@@ -42,7 +42,7 @@ import {
   OpenDetailsIcon,
   SourceSegmentedControl,
 } from './local-dev-detail.js'
-import { CSS } from './styles.js'
+import { CSS, SHORTCUT_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
 const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
@@ -528,19 +528,32 @@ export function apply(ctx: ClientContext): void {
     )
     const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, () => {
       useSyncExternalStore(subscribeLocale, localeSnapshot)
+      const id = useId()
       const navigation = getPluginNavigation()
       if (typeof navigation?.openBundle !== 'function') return null
       return (
-        <div style={{ marginBlockEnd: 8 }}>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<img src={devIcon} width={16} height={16} alt="" />}
+        <>
+          <style>{SHORTCUT_CSS}</style>
+          <button
+            type="button"
+            className="dsh-atlas-dev-shortcut"
+            data-atlas-dev-shortcut=""
+            aria-labelledby={`${id}-title`}
+            aria-describedby={`${id}-description`}
             onClick={() => navigation.openBundle(PACKAGE)}
           >
-            {t('devBundleTitle')}
-          </Button>
-        </div>
+            <span className="dsh-atlas-dev-shortcut-icon" aria-hidden="true">
+              <img src={devIcon} width={24} height={24} alt="" />
+            </span>
+            <span className="dsh-atlas-dev-shortcut-copy">
+              <span id={`${id}-title`} className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
+              <span id={`${id}-description`} className="dsh-atlas-dev-shortcut-description">
+                {t('devBundleDescription')}
+              </span>
+            </span>
+            <span className="dsh-atlas-dev-shortcut-open" aria-hidden="true"><OpenDetailsIcon /></span>
+          </button>
+        </>
       )
     })
     const detailAction = ctx.slots.inject(

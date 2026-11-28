@@ -433,3 +433,95 @@ export const CSS = `
   }
 }
 `
+
+// The Atlas manager shortcut renders inside the dsh-atlas-atlas detail page, where CSS is absent.
+// It mirrors the manager rows' icon tile, title, status line, and open-details affordance.
+export const SHORTCUT_CSS = `
+.dsh-atlas-dev-shortcut {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 18px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.dsh-atlas-dev-shortcut-icon {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent);
+}
+.dsh-atlas-dev-shortcut-icon > img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.dsh-atlas-dev-shortcut-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.dsh-atlas-dev-shortcut-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-shortcut-description {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-shortcut-open {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0.55;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+@media (hover: hover) {
+  .dsh-atlas-dev-shortcut:hover {
+    border-color: var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .dsh-atlas-dev-shortcut:hover .dsh-atlas-dev-shortcut-open {
+    opacity: 1;
+    color: var(--dsw-alias-state-business-primary);
+  }
+}
+.dsh-atlas-dev-shortcut:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.dsh-atlas-dev-shortcut:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dsh-atlas-dev-shortcut:focus-visible .dsh-atlas-dev-shortcut-open {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-atlas-dev-shortcut,
+  .dsh-atlas-dev-shortcut-open {
+    transition: none;
+  }
+}
+`

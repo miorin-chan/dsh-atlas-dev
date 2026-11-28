@@ -10,6 +10,7 @@ import type { LocalDevErrorCode } from '../lib/local-dev-types.js'
 
 const en = {
   devBundleTitle: enMeta.meta.title,
+  devBundleDescription: enMeta.meta.description,
   localDevTitle: 'Local development',
   localWorkspaceDir: 'Workspace plugins directory',
   localWorkspaceDirHelp: 'Absolute path on the DSH host containing sibling plugin repositories (for example /work/plugins).',
@@ -64,6 +65,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   en,
   zh: {
     devBundleTitle: zhMeta.meta.title,
+    devBundleDescription: zhMeta.meta.description,
     localDevTitle: '本地开发',
     localWorkspaceDir: '工作区插件父目录',
     localWorkspaceDirHelp: 'DSH 宿主机上存放同级插件仓库的绝对路径（例如 /work/plugins）。',
@@ -109,6 +111,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   ja: {
     devBundleTitle: jaMeta.meta.title,
+    devBundleDescription: jaMeta.meta.description,
     localDevTitle: 'ローカル開発',
     localWorkspaceDir: 'ワークスペースプラグイン親ディレクトリ',
     localWorkspaceDirHelp: 'DSH ホスト上のローカルプラグインリポジトリを含む絶対パス（例: /work/plugins）。',
@@ -154,6 +157,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   de: {
     devBundleTitle: deMeta.meta.title,
+    devBundleDescription: deMeta.meta.description,
     localDevTitle: 'Lokale Entwicklung',
     localWorkspaceDir: 'Workspace-Plugin-Verzeichnis',
     localWorkspaceDirHelp: 'Absoluter Pfad auf dem DSH-Host mit benachbarten Plugin-Repositories (z. B. /work/plugins).',
@@ -199,6 +203,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   es: {
     devBundleTitle: esMeta.meta.title,
+    devBundleDescription: esMeta.meta.description,
     localDevTitle: 'Desarrollo local',
     localWorkspaceDir: 'Directorio padre de plugins',
     localWorkspaceDirHelp: 'Ruta absoluta en el host DSH que contiene los repositorios locales (p. ej. /work/plugins).',
@@ -244,6 +249,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   fr: {
     devBundleTitle: frMeta.meta.title,
+    devBundleDescription: frMeta.meta.description,
     localDevTitle: 'Développement local',
     localWorkspaceDir: 'Répertoire parent des extensions',
     localWorkspaceDirHelp: 'Chemin absolu sur l’hôte DSH contenant les dépôts locaux (ex. /work/plugins).',
@@ -289,6 +295,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   pt: {
     devBundleTitle: ptMeta.meta.title,
+    devBundleDescription: ptMeta.meta.description,
     localDevTitle: 'Desenvolvimento local',
     localWorkspaceDir: 'Diretório pai de plugins',
     localWorkspaceDirHelp: 'Caminho absoluto no host DSH contendo os repositórios locais (ex.: /work/plugins).',
@@ -334,6 +341,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
   },
   ru: {
     devBundleTitle: ruMeta.meta.title,
+    devBundleDescription: ruMeta.meta.description,
     localDevTitle: 'Локальная разработка',
     localWorkspaceDir: 'Каталог локальных плагинов',
     localWorkspaceDirHelp: 'Абсолютный путь на хосте DSH с локальными репозиториями (например, /work/plugins).',
