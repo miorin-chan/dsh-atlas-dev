@@ -1,6 +1,15 @@
+import deMeta from '../../locale/de.json'
+import enMeta from '../../locale/en.json'
+import esMeta from '../../locale/es.json'
+import frMeta from '../../locale/fr.json'
+import jaMeta from '../../locale/ja.json'
+import ptMeta from '../../locale/pt.json'
+import ruMeta from '../../locale/ru.json'
+import zhMeta from '../../locale/zh.json'
 import type { LocalDevErrorCode } from '../lib/local-dev-types.js'
 
 const en = {
+  devBundleTitle: enMeta.meta.title,
   localDevTitle: 'Local development',
   localWorkspaceDir: 'Workspace plugins directory',
   localWorkspaceDirHelp: 'Absolute path on the DSH host containing sibling plugin repositories (for example /work/plugins).',
@@ -54,6 +63,7 @@ export function localDevErrorKey(code: LocalDevErrorCode): DevLabelKey {
 export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru', Record<DevLabelKey, string>> = {
   en,
   zh: {
+    devBundleTitle: zhMeta.meta.title,
     localDevTitle: '本地开发',
     localWorkspaceDir: '工作区插件父目录',
     localWorkspaceDirHelp: 'DSH 宿主机上存放同级插件仓库的绝对路径（例如 /work/plugins）。',
@@ -98,6 +108,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': '切换包来源失败。',
   },
   ja: {
+    devBundleTitle: jaMeta.meta.title,
     localDevTitle: 'ローカル開発',
     localWorkspaceDir: 'ワークスペースプラグイン親ディレクトリ',
     localWorkspaceDirHelp: 'DSH ホスト上のローカルプラグインリポジトリを含む絶対パス（例: /work/plugins）。',
@@ -142,6 +153,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': 'ソースの切り替えに失敗しました。',
   },
   de: {
+    devBundleTitle: deMeta.meta.title,
     localDevTitle: 'Lokale Entwicklung',
     localWorkspaceDir: 'Workspace-Plugin-Verzeichnis',
     localWorkspaceDirHelp: 'Absoluter Pfad auf dem DSH-Host mit benachbarten Plugin-Repositories (z. B. /work/plugins).',
@@ -186,6 +198,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': 'Quellenwechsel fehlgeschlagen.',
   },
   es: {
+    devBundleTitle: esMeta.meta.title,
     localDevTitle: 'Desarrollo local',
     localWorkspaceDir: 'Directorio padre de plugins',
     localWorkspaceDirHelp: 'Ruta absoluta en el host DSH que contiene los repositorios locales (p. ej. /work/plugins).',
@@ -230,6 +243,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': 'Error al cambiar el origen.',
   },
   fr: {
+    devBundleTitle: frMeta.meta.title,
     localDevTitle: 'Développement local',
     localWorkspaceDir: 'Répertoire parent des extensions',
     localWorkspaceDirHelp: 'Chemin absolu sur l’hôte DSH contenant les dépôts locaux (ex. /work/plugins).',
@@ -274,6 +288,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': 'Échec du changement de source.',
   },
   pt: {
+    devBundleTitle: ptMeta.meta.title,
     localDevTitle: 'Desenvolvimento local',
     localWorkspaceDir: 'Diretório pai de plugins',
     localWorkspaceDirHelp: 'Caminho absoluto no host DSH contendo os repositórios locais (ex.: /work/plugins).',
@@ -318,6 +333,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     'localDevError_switch-failed': 'Falha ao alternar a origem.',
   },
   ru: {
+    devBundleTitle: ruMeta.meta.title,
     localDevTitle: 'Локальная разработка',
     localWorkspaceDir: 'Каталог локальных плагинов',
     localWorkspaceDirHelp: 'Абсолютный путь на хосте DSH с локальными репозиториями (например, /work/plugins).',

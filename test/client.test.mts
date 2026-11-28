@@ -116,6 +116,8 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   const subscriptions = new Set<string>()
   const slots = new Map<string, { name: string; options: Record<string, unknown>; render: (p: Record<string, unknown>) => unknown }>()
   const locales = new Map<string, Record<string, Record<string, string>>>()
+  const opened: string[] = []
+  let navigationAvailable = true
 
   const form = {
     snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } },
@@ -131,6 +133,9 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   plugin.apply({
     effect(install: () => () => void) { effects.push(install()) },
     on: subscribe,
+    get: (name: string) => name === 'pluginNavigation' && navigationAvailable
+      ? { openBundle: (bundle: string) => opened.push(bundle) }
+      : undefined,
     remote: { pluginManager: {}, $on: subscribe },
     configForms: { get(id: string) { assert.equal(id, 'dsh-atlas-dev'); return form } },
     locale: {
@@ -169,6 +174,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
       meta: { title: string; description: string; detail: string }
     }
     assert.ok(meta.title.length > 0, language)
+    assert.equal(localized.devBundleTitle, meta.title, language)
     assert.ok(meta.description.length > 0, language)
     assert.equal(meta.detail, `docs/DETAIL.${language}.md`, language)
     assert.equal(existsSync(new URL(`../${meta.detail}`, import.meta.url)), true, meta.detail)
@@ -176,7 +182,30 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }
 
+  const shortcutId = 'plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'
+  const shortcut = slots.get(shortcutId)
+  assert.equal(shortcut?.options.locale, 'dsh-atlas-dev')
+  assert.ok(shortcut)
+  const subject = { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-atlas', installed: true } }
+  const renderShortcut = (target: Record<string, unknown>) => shortcut.render({
+    subject: target,
+    t: (key: string) => labels.zh[key],
+  })
+  assert.equal(renderShortcut({ ...subject, kind: 'row' }), null)
+  assert.equal(renderShortcut({ ...subject, pkg: { ...subject.pkg, name: '@miorin/dsh-atlas-dev' } }), null)
+  assert.equal(renderShortcut({ ...subject, pkg: { ...subject.pkg, installed: false } }), null)
+  navigationAvailable = false
+  assert.equal(renderShortcut(subject), null)
+  navigationAvailable = true
+  const view = create(renderShortcut(subject) as ReturnType<typeof createElement>)
+  const button = view.root.findByType('button')
+  assert.equal(textContent(button), '开发模块化改良计划')
+  act(() => button.props.onClick())
+  assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
+  act(() => view.unmount())
+
   for (const dispose of effects.reverse()) dispose()
+  assert.equal(slots.has(shortcutId), false)
   assert.equal(locales.size, 0)
   assert.equal(slots.size, 0)
   assert.equal(subscriptions.size, 0)

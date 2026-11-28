@@ -44,6 +44,7 @@ import {
 import { CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
+const ATLAS_MANAGER = '@miorin/dsh-atlas-atlas'
 const CONFIG_SLOT = 'plugins.bundle.config'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
@@ -521,6 +522,23 @@ export function apply(ctx: ClientContext): void {
       CONFIG_SLOT,
       () => ctx.slots.register({ name: CONFIG_SLOT, key: PACKAGE }, (props: PanelProps) => <DevPanel {...props} />),
     )
+    const shortcut = ctx.slots.inject(
+      DETAIL_ACTION_SLOT,
+      () => ctx.slots.register({
+        name: DETAIL_ACTION_SLOT,
+        id: `${PACKAGE}:open-dev-details`,
+        locale: NS,
+      }, ({ subject, t: slotT }: PluginDetailProps & { t: DevPanelLocale }) => {
+        if (subject.kind !== 'bundle' || subject.pkg.name !== ATLAS_MANAGER || !subject.pkg.installed) return null
+        const navigation = getPluginNavigation()
+        if (typeof navigation?.openBundle !== 'function') return null
+        return (
+          <Button variant="ghost" size="sm" icon={<OpenDetailsIcon />} onClick={() => navigation.openBundle(PACKAGE)}>
+            {slotT('devBundleTitle')}
+          </Button>
+        )
+      }),
+    )
     const detailAction = ctx.slots.inject(
       DETAIL_ACTION_SLOT,
       () => ctx.slots.register({
@@ -569,6 +587,7 @@ export function apply(ctx: ClientContext): void {
       detailSection()
       detailBadge()
       detailAction()
+      shortcut()
       panel()
       formChanged()
       reset()
