@@ -152,7 +152,9 @@ if (hostEntry !== undefined) {
 
 const clientEntry = entryOf(['src/client/index.tsx', 'src/client/index.ts'])
 if (clientEntry !== undefined) {
-  const code = await compile(clientEntry, { format: 'cjs', platform: 'browser', target: 'es2020', external: CLIENT_EXTERNAL }, '')
+  const code = await compile(clientEntry, {
+    format: 'cjs', platform: 'browser', target: 'es2020', external: CLIENT_EXTERNAL, loader: { '.svg': 'dataurl' },
+  }, '')
   targets.push({ file: 'client.js', content: envelope(code) })
 }
 

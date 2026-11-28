@@ -16,6 +16,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import devIcon from '../../icon.svg'
 import {
   ENTRY_ID,
   normalizeWorkspaceDir,
@@ -44,7 +45,7 @@ import {
 import { CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
-const ATLAS_MANAGER = '@miorin/dsh-atlas-atlas'
+const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
 const CONFIG_SLOT = 'plugins.bundle.config'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
@@ -63,6 +64,9 @@ type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotFactoryMap {
+    'dsh-atlas-dev.manager-shortcut': { scope: 'root' }
+  }
   interface LocaleNamespaceMap {
     'dsh-atlas-dev': DevLabelKey
   }
@@ -522,23 +526,23 @@ export function apply(ctx: ClientContext): void {
       CONFIG_SLOT,
       () => ctx.slots.register({ name: CONFIG_SLOT, key: PACKAGE }, (props: PanelProps) => <DevPanel {...props} />),
     )
-    const shortcut = ctx.slots.inject(
-      DETAIL_ACTION_SLOT,
-      () => ctx.slots.register({
-        name: DETAIL_ACTION_SLOT,
-        id: `${PACKAGE}:open-dev-details`,
-        locale: NS,
-      }, ({ subject, t: slotT }: PluginDetailProps & { t: DevPanelLocale }) => {
-        if (subject.kind !== 'bundle' || subject.pkg.name !== ATLAS_MANAGER || !subject.pkg.installed) return null
-        const navigation = getPluginNavigation()
-        if (typeof navigation?.openBundle !== 'function') return null
-        return (
-          <Button variant="ghost" size="sm" icon={<OpenDetailsIcon />} onClick={() => navigation.openBundle(PACKAGE)}>
-            {slotT('devBundleTitle')}
+    const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, () => {
+      useSyncExternalStore(subscribeLocale, localeSnapshot)
+      const navigation = getPluginNavigation()
+      if (typeof navigation?.openBundle !== 'function') return null
+      return (
+        <div style={{ marginBlockEnd: 8 }}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<img src={devIcon} width={16} height={16} alt="" />}
+            onClick={() => navigation.openBundle(PACKAGE)}
+          >
+            {t('devBundleTitle')}
           </Button>
-        )
-      }),
-    )
+        </div>
+      )
+    })
     const detailAction = ctx.slots.inject(
       DETAIL_ACTION_SLOT,
       () => ctx.slots.register({

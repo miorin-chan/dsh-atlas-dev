@@ -139,9 +139,9 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     remote: { pluginManager: {}, $on: subscribe },
     configForms: { get(id: string) { assert.equal(id, 'dsh-atlas-dev'); return form } },
     locale: {
-      bind: () => (key: string) => key,
+      bind: (namespace: string) => (key: string) => locales.get(namespace)?.zh[key],
       subscribe: () => () => {},
-      getSnapshot: () => 'en',
+      getSnapshot: () => 'zh',
       register(namespace: string, labels: Record<string, Record<string, string>>) {
         locales.set(namespace, labels)
         return () => locales.delete(namespace)
@@ -151,6 +151,11 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
       inject(slot: string, register: () => () => void) {
         assert.ok(['plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'].includes(slot))
         return register()
+      },
+      registerFactory(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
+        const name = String(options.name)
+        slots.set(name, { name, options, render })
+        return () => slots.delete(name)
       },
       register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
         slots.set(`${options.name}:${options.key ?? options.id}`, { name: String(options.name), options, render })
@@ -182,24 +187,23 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }
 
-  const shortcutId = 'plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'
+  const shortcutId = 'dsh-atlas-dev.manager-shortcut'
   const shortcut = slots.get(shortcutId)
-  assert.equal(shortcut?.options.locale, 'dsh-atlas-dev')
   assert.ok(shortcut)
-  const subject = { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-atlas', installed: true } }
-  const renderShortcut = (target: Record<string, unknown>) => shortcut.render({
-    subject: target,
-    t: (key: string) => labels.zh[key],
-  })
-  assert.equal(renderShortcut({ ...subject, kind: 'row' }), null)
-  assert.equal(renderShortcut({ ...subject, pkg: { ...subject.pkg, name: '@miorin/dsh-atlas-dev' } }), null)
-  assert.equal(renderShortcut({ ...subject, pkg: { ...subject.pkg, installed: false } }), null)
+  assert.equal(shortcut.options.scope, 'root')
+  assert.equal(slots.has('plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'), false)
+  const renderShortcut = () => createElement(shortcut.render as never)
   navigationAvailable = false
-  assert.equal(renderShortcut(subject), null)
+  const view = create(renderShortcut())
+  assert.equal(view.toJSON(), null)
   navigationAvailable = true
-  const view = create(renderShortcut(subject) as ReturnType<typeof createElement>)
+  act(() => view.update(renderShortcut()))
   const button = view.root.findByType('button')
   assert.equal(textContent(button), '开发模块化改良计划')
+  const icon = button.findByType('img')
+  assert.match(icon.props.src, /^data:image\/svg\+xml[;,]/)
+  assert.equal(icon.props.alt, '')
+  assert.equal(button.children[0], icon)
   act(() => button.props.onClick())
   assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
   act(() => view.unmount())
@@ -485,6 +489,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     },
     slots: {
       inject: (_: string, register: () => () => void) => register(),
+      registerFactory: () => () => {},
       register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
         slots.set(options.name, render)
         return () => {}
