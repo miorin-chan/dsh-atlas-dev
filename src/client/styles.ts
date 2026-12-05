@@ -1,6 +1,289 @@
 // Inward chevron icon mirrors IconChevronsUpDownOutlineMedium from @deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5.
 // Bundle row and sub-plugin outline patterns align with dsh-atlas-atlas and dsh-aggregate. See THIRD-PARTY-NOTICES.md.
-export const CSS = `
+const TAG_CSS = `
+.dsh-atlas-dev-tag.dsh-atlas-dev-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1;
+}
+`
+
+const BADGE_WRAPPER_CSS = `
+.dsh-atlas-dev-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+`
+
+export const BADGE_CSS = `${BADGE_WRAPPER_CSS}${TAG_CSS}`
+
+export const ACTION_CSS = `
+.dsh-atlas-dev-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+`
+
+const SHARED_DETAIL_AND_PANEL_CSS = `
+.dsh-atlas-dev-count {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+.dsh-atlas-dev-count[data-partial] {
+  color: var(--dsw-alias-state-business-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+}
+.dsh-atlas-dev-source-sm.dsh-atlas-dev-source-sm > button[role='tab'] {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-atlas-dev-promote.dsh-atlas-dev-promote {
+  height: 28px;
+  white-space: nowrap;
+}
+.dsh-atlas-dev-promote:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dsh-atlas-dev-members-body {
+  margin: 6px 0 4px 17px;
+  padding: 2px 0 2px 18px;
+  border-left: 1.5px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+.dsh-atlas-dev-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.dsh-atlas-dev-member-row {
+  padding: 7px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+.dsh-atlas-dev-member-row:first-child {
+  padding-top: 3px;
+}
+.dsh-atlas-dev-member-row:last-child {
+  padding-bottom: 3px;
+  border-bottom: 0;
+}
+.dsh-atlas-dev-member-main {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+}
+.dsh-atlas-dev-member-icon {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-member-icon > img,
+.dsh-atlas-dev-member-icon > svg {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.dsh-atlas-dev-member-copy {
+  min-width: 0;
+}
+.dsh-atlas-dev-member-title {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-member-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.dsh-atlas-dev-status {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+  margin: 3px 0 0;
+}
+.dsh-atlas-dev-status[data-error] {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-atlas-dev-member-hint {
+  margin-top: 6px;
+}
+${TAG_CSS}
+.dsh-atlas-dev-diag {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 38%, var(--dsw-alias-border-l2));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 6%, transparent);
+}
+.dsh-atlas-dev-diag-inline {
+  margin-bottom: 0;
+  padding: 8px 10px;
+}
+.dsh-atlas-dev-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dsh-atlas-dev-diag-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-atlas-dev-diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.dsh-atlas-dev-diag-item {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+.dsh-atlas-dev-diag-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.dsh-atlas-dev-diag-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-diag-pkg {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-slot {
+  font-family: monospace;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-msg {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-stack {
+  display: block;
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+`
+
+const MEMBERS_CONTAINER_CSS = `
+@container (max-width: 520px) {
+  .dsh-atlas-dev-member-main {
+    grid-template-columns: 26px minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .dsh-atlas-dev-member-control {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+  .dsh-atlas-dev-members-body {
+    margin-left: 8px;
+    padding-left: 12px;
+  }
+}
+`
+
+const DETAIL_ONLY_CSS = `
+.dsh-atlas-dev-detail {
+  container-type: inline-size;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 13px;
+  line-height: 18px;
+}
+.dsh-atlas-dev-detail-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+.dsh-atlas-dev-detail-head > h4 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-atlas-dev-detail-members {
+  display: grid;
+  gap: 6px;
+}
+.dsh-atlas-dev-detail-members-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-detail-members > .dsh-atlas-dev-members-body {
+  margin: 2px 0 0 6px;
+  padding: 2px 0 2px 14px;
+}
+`
+
+const PANEL_BASE_CSS = `
 .dsh-atlas-dev-sr-only {
   position: absolute;
   width: 1px;
@@ -164,23 +447,6 @@ export const CSS = `
   text-align: left;
   cursor: pointer;
 }
-.dsh-atlas-dev-count {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-secondary);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
-}
-.dsh-atlas-dev-count[data-partial] {
-  color: var(--dsw-alias-state-business-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-}
 .dsh-atlas-dev-chevron {
   flex-shrink: 0;
   color: var(--dsw-alias-label-secondary);
@@ -210,242 +476,16 @@ export const CSS = `
 .dsh-atlas-dev-open:focus-visible {
   opacity: 1;
 }
-.dsh-atlas-dev-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.dsh-atlas-dev-source-sm.dsh-atlas-dev-source-sm > button[role='tab'] {
-  height: 24px;
-  padding: 0 10px;
-  font-size: 12px;
-  line-height: 18px;
-}
-.dsh-atlas-dev-promote.dsh-atlas-dev-promote {
-  height: 28px;
-  white-space: nowrap;
-}
 .dsh-atlas-dev-retry {
   margin-top: 8px;
 }
-.dsh-atlas-dev-members-body {
-  margin: 6px 0 4px 17px;
-  padding: 2px 0 2px 18px;
-  border-left: 1.5px solid var(--dsw-alias-border-l2);
-  min-width: 0;
-}
-.dsh-atlas-dev-member-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-}
-.dsh-atlas-dev-member-row {
-  padding: 7px 0;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-}
-.dsh-atlas-dev-member-row:first-child {
-  padding-top: 3px;
-}
-.dsh-atlas-dev-member-row:last-child {
-  padding-bottom: 3px;
-  border-bottom: 0;
-}
-.dsh-atlas-dev-member-main {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 10px;
-}
-.dsh-atlas-dev-member-icon {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  align-self: center;
-  width: 26px;
-  height: 26px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-member-icon > img,
-.dsh-atlas-dev-member-icon > svg {
-  width: 15px;
-  height: 15px;
-  object-fit: contain;
-  border-radius: 3px;
-}
-.dsh-atlas-dev-member-copy {
-  min-width: 0;
-}
-.dsh-atlas-dev-member-title {
-  font-size: 13px;
-  line-height: 19px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-member-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-.dsh-atlas-dev-status {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--dsw-alias-label-tertiary);
-  overflow-wrap: anywhere;
-  margin: 3px 0 0;
-}
-.dsh-atlas-dev-status[data-error] {
-  color: var(--dsw-alias-state-error-primary);
-}
-.dsh-atlas-dev-member-hint {
-  margin-top: 6px;
-}
-.dsh-atlas-dev-tags {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.dsh-atlas-dev-tag.dsh-atlas-dev-tag {
-  height: 18px;
-  padding: 0 6px;
-  font-size: 11px;
-  line-height: 1;
-}
-.dsh-atlas-dev-detail {
-  container-type: inline-size;
-  min-width: 0;
-  display: grid;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
-  font-size: 13px;
-  line-height: 18px;
-}
-.dsh-atlas-dev-detail-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-}
-.dsh-atlas-dev-detail-head > h4 {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-detail-members {
-  display: grid;
-  gap: 6px;
-}
-.dsh-atlas-dev-detail-members-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-detail-members > .dsh-atlas-dev-members-body {
-  margin: 2px 0 0 6px;
-  padding: 2px 0 2px 14px;
-}
-.dsh-atlas-dev-diag {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 38%, var(--dsw-alias-border-l2));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 6%, transparent);
-}
-.dsh-atlas-dev-diag-inline {
-  margin-bottom: 0;
-  padding: 8px 10px;
-}
-.dsh-atlas-dev-diag-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.dsh-atlas-dev-diag-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-diag-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-.dsh-atlas-dev-diag-item {
-  display: grid;
-  gap: 3px;
-  padding-top: 8px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
-}
-.dsh-atlas-dev-diag-item:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-.dsh-atlas-dev-diag-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-diag-pkg {
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-diag-slot {
-  font-family: monospace;
-  font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-diag-msg {
-  margin: 0;
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-diag-stack {
-  display: block;
-  font-family: monospace;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
-  overflow-wrap: anywhere;
-}
+`
+
+const PANEL_RESPONSIVE_CSS = `
 .dsh-atlas-dev-expand-toggle:focus-visible,
 .dsh-atlas-dev-open:focus-visible,
 .dsh-atlas-dev-expand-all:focus-visible,
-.dsh-atlas-dev-save:focus-visible,
-.dsh-atlas-dev-promote:focus-visible,
-.dsh-atlas-dev-btn:focus-visible {
+.dsh-atlas-dev-save:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
@@ -487,18 +527,6 @@ export const CSS = `
     justify-self: start;
     flex-wrap: wrap;
   }
-  .dsh-atlas-dev-member-main {
-    grid-template-columns: 26px minmax(0, 1fr);
-    row-gap: 6px;
-  }
-  .dsh-atlas-dev-member-control {
-    grid-column: 2 / -1;
-    justify-self: start;
-  }
-  .dsh-atlas-dev-members-body {
-    margin-left: 8px;
-    padding-left: 12px;
-  }
 }
 @media (pointer: coarse) {
   .dsh-atlas-dev-path-input input {
@@ -515,6 +543,12 @@ export const CSS = `
   }
 }
 `
+
+export const DETAIL_SECTION_CSS = `${SHARED_DETAIL_AND_PANEL_CSS}${DETAIL_ONLY_CSS}${MEMBERS_CONTAINER_CSS}`
+
+export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}`
+
+export const CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${BADGE_WRAPPER_CSS}${DETAIL_ONLY_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}`
 
 // The Atlas manager shortcut renders inside the dsh-atlas-atlas list heading row, where CSS is absent.
 // It follows that page's quiet heading actions and the rows' open-details arrow.

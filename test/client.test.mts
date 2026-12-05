@@ -183,6 +183,8 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   const labels = locales.get('dsh-atlas-dev')!
   const expectedLocales = ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru']
   assert.deepEqual(Object.keys(labels).sort(), [...expectedLocales].sort())
+  assert.equal('notInstalled' in labels.en, false)
+  assert.equal('sourceLocal' in labels.en, false)
   for (const [language, localized] of Object.entries(labels)) {
     assert.deepEqual(Object.keys(localized).sort(), Object.keys(labels.en).sort(), language)
     const { meta } = JSON.parse(readFileSync(new URL(`../locale/${language}.json`, import.meta.url), 'utf8')) as {
@@ -742,6 +744,61 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
 
     const badgeTag = badgeView!.root.findByProps({ 'data-tag-tone': 'info' })
     assert.deepEqual(badgeTag.children, ['localSourceTag (1/2)'])
+
+    // Verify each surface mounts its scoped CSS slice cleanly without dead rules or full-panel bloat.
+    const readStyle = (view: ReturnType<typeof create>) => String(view.root.findByType('style').children[0] ?? '')
+    const assertSurfaceClassesCovered = (view: ReturnType<typeof create>, cssText: string, label: string) => {
+      assert.doesNotMatch(cssText, /\.dsh-atlas-dev-btn:focus-visible/, `${label} must not contain dead btn selector`)
+      const classes = new Set<string>()
+      for (const node of view.root.findAll(n => typeof n.props?.className === 'string')) {
+        for (const token of String(node.props.className).split(/\s+/u)) {
+          if (token.startsWith('dsh-atlas-dev-')) classes.add(token)
+        }
+      }
+      assert.ok(classes.size > 0, `${label} should render dsh-atlas-dev-* classes`)
+      for (const cls of classes) {
+        assert.ok(cssText.includes(`.${cls}`), `${label} style must define .${cls}`)
+      }
+    }
+
+    const panelCss = readStyle(pageView!)
+    const badgeCss = readStyle(badgeView!)
+    const actionCss = readStyle(atlasAction!)
+    const detailSectionCss = readStyle(listDetailView!)
+
+    assertSurfaceClassesCovered(pageView!, panelCss, 'DevPanelPage')
+    assertSurfaceClassesCovered(badgeView!, badgeCss, 'LocalDevBadge')
+    assertSurfaceClassesCovered(atlasAction!, actionCss, 'LocalDevDetailAction')
+    assertSurfaceClassesCovered(listDetailView!, detailSectionCss, 'LocalDevDetailSection')
+
+    assert.match(panelCss, /\.dsh-atlas-dev-panel\b/)
+    assert.match(panelCss, /\.dsh-atlas-dev-sr-only\b/)
+    assert.match(panelCss, /\.dsh-atlas-dev-diag\b/)
+    assert.match(panelCss, /@media \(prefers-reduced-motion: reduce\)/)
+    assert.match(panelCss, /@media \(pointer: coarse\)/)
+    assert.doesNotMatch(panelCss, /\.dsh-atlas-dev-detail\b/)
+    assert.doesNotMatch(panelCss, /\.dsh-atlas-dev-tags\b/)
+
+    assert.match(badgeCss, /\.dsh-atlas-dev-tags\b/)
+    assert.match(badgeCss, /\.dsh-atlas-dev-tag\b/)
+    assert.doesNotMatch(badgeCss, /\.dsh-atlas-dev-panel\b/)
+    assert.doesNotMatch(badgeCss, /\.dsh-atlas-dev-detail\b/)
+    assert.doesNotMatch(badgeCss, /\.dsh-atlas-dev-control\b/)
+
+    assert.match(actionCss, /\.dsh-atlas-dev-control\b/)
+    assert.doesNotMatch(actionCss, /\.dsh-atlas-dev-panel\b/)
+    assert.doesNotMatch(actionCss, /\.dsh-atlas-dev-detail\b/)
+    assert.doesNotMatch(actionCss, /\.dsh-atlas-dev-tags\b/)
+
+    assert.match(detailSectionCss, /\.dsh-atlas-dev-detail\b/)
+    assert.match(detailSectionCss, /\.dsh-atlas-dev-diag\b/)
+    assert.match(detailSectionCss, /\.dsh-atlas-dev-member-list\b/)
+    assert.match(detailSectionCss, /\.dsh-atlas-dev-promote:focus-visible\b/)
+    assert.match(detailSectionCss, /@container \(max-width: 520px\)/)
+    assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-panel\b/)
+    assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-path-input\b/)
+    assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-tags\b/)
+    assert.ok(badgeCss.length + actionCss.length + detailSectionCss.length < panelCss.length)
 
     const draftRow = listDetailView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
     assert.ok(textContent(draftRow).includes('Session Draft'))

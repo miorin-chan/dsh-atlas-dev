@@ -29,7 +29,7 @@ import type {
   SlotFaultKind,
   SlotFaultRecord,
 } from './runtime-diagnostics.js'
-import { CSS, OVERLAY_PILL_CSS } from './styles.js'
+import { ACTION_CSS, BADGE_CSS, DETAIL_SECTION_CSS, OVERLAY_PILL_CSS } from './styles.js'
 
 export type TranslateFn = PropsLocale<'dsh-atlas-dev'>['t']
 export type ResolveTextFn = LocaleRuntime['resolveText']
@@ -533,7 +533,7 @@ export function LocalDevBadge({ subject, store, diagnostics, t }: LocalDevBadgeP
 
   return (
     <>
-      <style>{CSS}</style>
+      <style>{BADGE_CSS}</style>
       <span className="dsh-atlas-dev-tags" data-atlas-local-badges={badgeKey}>
         {localTag !== undefined && (
           <Tag tone="info" className="dsh-atlas-dev-tag">{localTag}</Tag>
@@ -568,7 +568,7 @@ export function LocalDevDetailAction({ subject, store, t, canSwitch }: LocalDevA
 
   return (
     <div className="dsh-atlas-dev-control" data-atlas-dev-detail-source={member?.name ?? status.packageName}>
-      <style>{CSS}</style>
+      <style>{ACTION_CSS}</style>
       {working && <StateDot state="ongoing" size={14} />}
       <SourceSegmentedControl
         id={id}
@@ -634,7 +634,7 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
 
   return (
     <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={member?.name ?? diagTarget?.memberName ?? diagTarget?.packageName}>
-      <style>{CSS}</style>
+      <style>{DETAIL_SECTION_CSS}</style>
       {faults.length > 0 && (
         <RuntimeDiagnosticsList
           inline

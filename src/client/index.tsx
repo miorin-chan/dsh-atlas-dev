@@ -46,7 +46,7 @@ import {
   SourceSegmentedControl,
 } from './local-dev-detail.js'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
-import { CSS, SHORTCUT_CSS } from './styles.js'
+import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
 const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
@@ -544,7 +544,7 @@ export function apply(ctx: ClientContext): void {
     if (props.view !== 'page') return null
     return (
       <>
-        <style>{CSS}</style>
+        <style>{PANEL_CSS}</style>
         <DevPanelPage {...props} />
       </>
     )
