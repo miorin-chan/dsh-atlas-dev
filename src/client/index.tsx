@@ -8,6 +8,7 @@ import {
   Button,
   Input,
   StateDot,
+  Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -40,8 +41,11 @@ import {
   LocalDevDetailSection,
   MemberLocalDevList,
   OpenDetailsIcon,
+  RuntimeDiagnosticsList,
+  RuntimeDiagnosticsPill,
   SourceSegmentedControl,
 } from './local-dev-detail.js'
+import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
 import { CSS, SHORTCUT_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
@@ -50,6 +54,8 @@ const CONFIG_SLOT = 'plugins.bundle.config'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
 const DETAIL_SECTION_SLOT = 'plugins.detail.section'
+const OVERLAY_SLOT = 'shell.overlay'
+const OVERLAY_ID = `${PACKAGE}:diagnostics`
 export const inject = ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms']
 
 type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get'>> & {
@@ -63,7 +69,12 @@ type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL
 type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
+// Contract from @deepseek-ai/dsh-client-ui-layout@0.2.2-rc.5 (`src/client/index.ts:107`).
+// Re-verify if upstream changes `shell.overlay` cardinality or scope.
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    'shell.overlay': { kind: 'list'; scope: 'root' }
+  }
   interface SlotFactoryMap {
     'dsh-atlas-dev.manager-shortcut': { scope: 'root' }
   }
@@ -86,6 +97,13 @@ export function apply(ctx: ClientContext): void {
   const updateListeners = new Set<() => void>()
   let disposed = false
   const detailStore = createDetailStore(emitUpdate)
+  const diagnostics = createRuntimeDiagnosticsStore({
+    on: ctx.on,
+    ...(typeof ctx.get === 'function' ? { get: ctx.get } : {}),
+    slots: ctx.slots,
+  })
+  const subscribeDiagnostics = (listener: () => void) => diagnostics.subscribe(listener)
+  const diagnosticsSnapshot = () => diagnostics.getSnapshot()
 
   function emitUpdate(except?: string): void {
     if (disposed) return
@@ -116,6 +134,7 @@ export function apply(ctx: ClientContext): void {
     canNavigate,
     isExpanded,
     onToggleExpand,
+    faultCount,
     error,
     onAction,
   }: {
@@ -130,6 +149,7 @@ export function apply(ctx: ClientContext): void {
     readonly canNavigate: boolean
     readonly isExpanded: boolean
     readonly onToggleExpand?: () => void
+    readonly faultCount: number
     readonly error?: { readonly code: LocalDevErrorCode; readonly detail?: string }
     readonly onAction: (request: LocalDevRequest) => void
   }) {
@@ -183,6 +203,11 @@ export function apply(ctx: ClientContext): void {
                     onClick={() => { getPluginNavigation()?.openBundle(status.packageName) }}
                   />
                 </Tooltip>
+              )}
+              {faultCount > 0 && (
+                <Tag tone="warning" className="dsh-atlas-dev-tag" data-atlas-dev-row-faults={status.packageName}>
+                  {t('diagnosticsBadgeCount', { count: faultCount })}
+                </Tag>
               )}
             </div>
             {!status.enabled && (
@@ -251,6 +276,7 @@ export function apply(ctx: ClientContext): void {
               busyMemberName={busyMemberName}
               canSwitch={canSwitch}
               idPrefix={idPrefix}
+              diagnostics={diagnostics}
               t={t}
               onAction={onAction}
             />
@@ -265,6 +291,7 @@ export function apply(ctx: ClientContext): void {
     const canInstall = useRemoteAccess('pluginManager/installBundle')
     const canRemove = useRemoteAccess('pluginManager/removeBundle')
     const settings = useSyncExternalStore(subscribeForm, formSnapshot, formSnapshot)
+    const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
     useSyncExternalStore(subscribeLocale, localeSnapshot)
 
     const [draft, setDraft] = useState<string>()
@@ -396,8 +423,23 @@ export function apply(ctx: ClientContext): void {
       || workspaceDir.trim() === ''
       || pathDirty
 
+    const countBundleFaults = (status: BundleLocalDevStatus): number => {
+      const memberSet = status.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
+      return diagSnap.records.filter(r =>
+        r.packageName === status.packageName || (r.packageName !== undefined && memberSet?.has(r.packageName)),
+      ).length
+    }
+
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
+        {diagSnap.records.length > 0 && (
+          <RuntimeDiagnosticsList
+            records={diagSnap.records}
+            t={t}
+            onOpenPackage={canNavigate ? (pkg => { getPluginNavigation()?.openBundle(pkg) }) : undefined}
+            onClear={() => diagnostics.clearRecords()}
+          />
+        )}
         <section className="dsh-atlas-dev-workspace" aria-busy={saving}>
           <label className="dsh-atlas-dev-field-label" htmlFor={pathId}>{t('localWorkspaceDir')}</label>
           <div className="dsh-atlas-dev-path-row">
@@ -488,6 +530,7 @@ export function apply(ctx: ClientContext): void {
                 canNavigate={canNavigate}
                 isExpanded={status.isAggregate && status.members.length > 0 && Boolean(expandedBundles[status.packageName])}
                 onToggleExpand={status.isAggregate && status.members.length > 0 ? () => toggleExpanded(status.packageName) : undefined}
+                faultCount={countBundleFaults(status)}
                 error={switchError?.packageName === status.packageName ? switchError : undefined}
                 onAction={req => { void runAction(req) }}
               />
@@ -511,7 +554,10 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
   ctx.effect(() => {
     const refreshFromHost = () => {
-      if (!disposed) emitUpdate()
+      if (!disposed) {
+        emitUpdate()
+        diagnostics.refresh()
+      }
     }
     const changed = ctx.remote.$on('plugin-manager/changed', refreshFromHost)
     const reset = ctx.on('connection/reset', refreshFromHost)
@@ -528,8 +574,10 @@ export function apply(ctx: ClientContext): void {
     )
     const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, () => {
       useSyncExternalStore(subscribeLocale, localeSnapshot)
+      const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
       const navigation = getPluginNavigation()
       if (typeof navigation?.openBundle !== 'function') return null
+      const issueTotal = diagSnap.hardFaultCount + diagSnap.warningCount
       return (
         <>
           <style>{SHORTCUT_CSS}</style>
@@ -542,12 +590,28 @@ export function apply(ctx: ClientContext): void {
             >
               <img src={devIcon} width={16} height={16} alt="" />
               <span className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
+              {issueTotal > 0 && <StateDot state="warning" size={8} />}
               <span className="dsh-atlas-dev-shortcut-open" aria-hidden="true"><OpenDetailsIcon /></span>
             </button>
           </Tooltip>
         </>
       )
     })
+    const overlayPill = ctx.slots.inject(
+      OVERLAY_SLOT,
+      () => ctx.slots.register({
+        name: OVERLAY_SLOT,
+        id: OVERLAY_ID,
+        order: 90,
+        locale: NS,
+      }, ({ t: slotT }: { t: DevPanelLocale }) => (
+        <RuntimeDiagnosticsPill
+          diagnostics={diagnostics}
+          t={slotT}
+          onOpenDevPanel={() => { getPluginNavigation()?.openBundle(PACKAGE) }}
+        />
+      )),
+    )
     const detailAction = ctx.slots.inject(
       DETAIL_ACTION_SLOT,
       () => ctx.slots.register({
@@ -569,6 +633,7 @@ export function apply(ctx: ClientContext): void {
         <LocalDevBadge
           subject={subject}
           store={detailStore}
+          diagnostics={diagnostics}
           t={slotT}
         />
       )),
@@ -583,6 +648,7 @@ export function apply(ctx: ClientContext): void {
         <LocalDevDetailSection
           subject={subject}
           store={detailStore}
+          diagnostics={diagnostics}
           t={slotT}
           canSwitch={useCanSwitch(useRemoteAccess)}
           manager={manager}
@@ -596,11 +662,13 @@ export function apply(ctx: ClientContext): void {
       detailSection()
       detailBadge()
       detailAction()
+      overlayPill()
       shortcut()
       panel()
       formChanged()
       reset()
       changed()
+      diagnostics.dispose()
     }
   }, `${NS}: detail panel`)
 }

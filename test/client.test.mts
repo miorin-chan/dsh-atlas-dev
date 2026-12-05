@@ -149,7 +149,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     },
     slots: {
       inject(slot: string, register: () => () => void) {
-        assert.ok(['plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section'].includes(slot))
+        assert.ok(['plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'shell.overlay'].includes(slot))
         return register()
       },
       registerFactory(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
@@ -168,7 +168,16 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(slots.get('plugins.detail.actions:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
   assert.equal(slots.get('plugins.detail.badge:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
   assert.equal(slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
-  assert.deepEqual([...subscriptions].sort(), ['connection/reset', 'plugin-manager/changed'])
+  assert.equal(slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')?.options.locale, 'dsh-atlas-dev')
+  assert.deepEqual([...subscriptions].sort(), ['connection/reset', 'plugin-manager/changed', 'slots/changed'])
+
+  // Healthy state: shell.overlay pill renders null (completely invisible)
+  const overlaySlot = slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')!
+  const healthyOverlay = create(createElement(overlaySlot.render as never, {
+    t: (key: string) => locales.get('dsh-atlas-dev')?.zh[key] ?? key,
+  }))
+  assert.equal(healthyOverlay.toJSON(), null)
+  act(() => healthyOverlay.unmount())
 
   const labels = locales.get('dsh-atlas-dev')!
   const expectedLocales = ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru']
@@ -771,4 +780,231 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     for (const dispose of effects.reverse()) dispose()
   }
   assert.equal(form.listeners.size, 0)
+})
+
+test('surfaces slot abdications, entry errors, module import errors, and long-animation-frame warnings cleanly', async () => {
+  const effects: Array<() => void> = []
+  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  const eventListeners = new Map<string, Set<() => void>>()
+  const openedBundles: string[] = []
+  let entryErrorListener: ((key: string, reg: { registrant?: string }, error: unknown, info: { abdicated: boolean }) => void) | undefined
+  let perfCallback: ((list: { getEntries(): unknown[] }) => void) | undefined
+  let perfDisconnected = false
+  let moduleError: Error | undefined
+
+  const snapshotNodes: Array<Record<string, unknown>> = [
+    {
+      type: 'slot',
+      name: 'conversation.hero.workspace',
+      kind: 'single',
+      scope: 'root',
+      occupants: [
+        // Healthy override: built-in at priority 0 is legitimately shadowed (must NOT trigger warning)
+        { registrant: '@miorin/dsh-workspace-switcher', priority: -1, active: true },
+        { registrant: '@deepseek-ai/dsh-client-ui-workspace', priority: 0, active: false },
+      ],
+      children: [],
+    },
+    {
+      type: 'slot',
+      name: 'sidebar.footer.action',
+      kind: 'list',
+      scope: 'root',
+      occupants: [
+        // Pre-mount abdication: active: false with no winning occupant ahead in its id cell
+        { registrant: '@miorin/dsh-premount-broken', id: 'broken-row', priority: 0, active: false },
+      ],
+      children: [],
+    },
+  ]
+
+  const originalPerfObserver = globalThis.PerformanceObserver
+  const originalFetch = globalThis.fetch
+
+  class MockPerfObserver {
+    static supportedEntryTypes = ['long-animation-frame']
+    constructor(cb: (list: { getEntries(): unknown[] }) => void) {
+      perfCallback = cb
+    }
+    observe() {}
+    disconnect() { perfDisconnected = true }
+  }
+  ;(globalThis as unknown as { PerformanceObserver: unknown }).PerformanceObserver = MockPerfObserver
+  globalThis.fetch = (async () => ({
+    async json() {
+      return {
+        ok: true,
+        value: { workspaceDir: '', workspaceDirValid: false, bundles: [] },
+      }
+    },
+  })) as unknown as typeof fetch
+
+  const form = {
+    snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } },
+    getSnapshot() { return this.snapshot },
+    subscribe() { return () => {} },
+  }
+
+  const locale = {
+    bind: () => (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+    subscribe: () => () => {},
+    getSnapshot: () => 'en',
+    register: () => () => {},
+    resolveText: (text: string) => text,
+  }
+
+  const views: Array<ReturnType<typeof create>> = []
+  try {
+    plugin.apply({
+      effect(install: () => () => void) { effects.push(install()) },
+      on(event: string, listener: () => void) {
+        let set = eventListeners.get(event)
+        if (!set) {
+          set = new Set()
+          eventListeners.set(event, set)
+        }
+        set.add(listener)
+        return () => { set!.delete(listener) }
+      },
+      get(name: string) {
+        if (name === 'pluginNavigation') return { openBundle: (pkg: string) => openedBundles.push(pkg) }
+        if (name === 'modules') {
+          return {
+            manifest: { plugins: [{ id: '@miorin/dsh-load-broken' }] },
+            importError: (id: string) => (id === '@miorin/dsh-load-broken' ? moduleError : undefined),
+          }
+        }
+        return undefined
+      },
+      remote: {
+        pluginManager: { listBundles: async () => ({ ok: true, value: [] }) },
+        $on: (event: string, listener: () => void) => {
+          let set = eventListeners.get(event)
+          if (!set) {
+            set = new Set()
+            eventListeners.set(event, set)
+          }
+          set.add(listener)
+          return () => { set!.delete(listener) }
+        },
+      },
+      configForms: { get: () => form },
+      locale,
+      slots: {
+        inject: (_slot: string, register: () => () => void) => register(),
+        registerFactory: () => () => {},
+        register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
+          slots.set(`${options.name}:${options.key ?? options.id}`, render)
+          return () => slots.delete(`${options.name}:${options.key ?? options.id}`)
+        },
+        snapshot: () => snapshotNodes,
+        onEntryError(fn: typeof entryErrorListener) {
+          entryErrorListener = fn
+          return () => { entryErrorListener = undefined }
+        },
+      },
+    })
+
+    const t = (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key
+    const Overlay = slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')!
+    const DetailBadge = slots.get('plugins.detail.badge:@miorin/dsh-atlas-dev')!
+    const DetailSection = slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')!
+    const DevPanel = slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+
+    const overlayView = create(createElement(Overlay as never, { t }))
+    const badgeView = create(createElement(DetailBadge as never, {
+      subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-premount-broken', installed: true, official: false } },
+      t,
+    }))
+    const shadowedBadgeView = create(createElement(DetailBadge as never, {
+      subject: { kind: 'bundle', pkg: { name: '@deepseek-ai/dsh-client-ui-workspace', installed: true, official: true } },
+      t,
+    }))
+    const sectionView = create(createElement(DetailSection as never, {
+      subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-crash-demo', installed: true, official: false } },
+      t,
+      useRemoteAccess: () => true,
+    }))
+    let panelView: ReturnType<typeof create>
+    await act(async () => {
+      panelView = create(createElement(DevPanel as never, { view: 'page', useRemoteAccess: () => true }))
+    })
+    views.push(overlayView, badgeView, shadowedBadgeView, sectionView, panelView!)
+
+    // Pre-mount abdication detected; shadowed built-in NOT flagged
+    assert.ok(overlayView.root.findByProps({ 'data-atlas-dev-diag-pill': '' }))
+    assert.match(textContent(overlayView.root), /diagnosticsOverlayLabel:\{"count":1\}/)
+    assert.ok(badgeView.root.findByProps({ 'data-atlas-dev-diag-badge': '' }))
+    assert.equal(shadowedBadgeView.toJSON(), null)
+
+    // Clicking overlay pill opens @miorin/dsh-atlas-dev; dismissing hides pill until next fault
+    act(() => overlayView.root.findByProps({ 'data-atlas-dev-diag-pill-open': '' }).props.onClick())
+    assert.deepEqual(openedBundles, ['@miorin/dsh-atlas-dev'])
+    act(() => overlayView.root.findByProps({ 'data-atlas-dev-diag-pill-dismiss': '' }).props.onClick())
+    assert.equal(overlayView.toJSON(), null)
+
+    // Live onEntryError with minified registrant ("WC") falls back to options.id package identity
+    const crashError = new Error('cannot get property "remote.agentPresets" without inject')
+    crashError.stack = 'Error: cannot get property "remote.agentPresets" without inject\n    at DemoButton (client.js:42:9)'
+    snapshotNodes.push({
+      type: 'slot',
+      name: 'conversation.hero.options',
+      kind: 'list',
+      scope: 'session',
+      occupants: [{ registrant: 'WC', id: '@miorin/dsh-crash-demo:action', priority: 0, active: false }],
+      children: [],
+    })
+    act(() => {
+      entryErrorListener?.(
+        'conversation.hero.options',
+        { registrant: 'WC', options: { id: '@miorin/dsh-crash-demo:action' } } as never,
+        crashError,
+        { abdicated: true },
+      )
+    })
+    assert.ok(overlayView.root.findByProps({ 'data-atlas-dev-diag-pill': '' }))
+    assert.match(textContent(overlayView.root), /diagnosticsOverlayLabel:\{"count":2\}/)
+    const sectionText = textContent(sectionView.root)
+    assert.match(sectionText, /conversation\.hero\.options/)
+    assert.match(sectionText, /remote\.agentPresets/)
+    assert.match(sectionText, /at DemoButton \(client\.js:42:9\)/)
+
+    // Module import error surfaced on refresh
+    moduleError = new Error('module factory threw')
+    act(() => {
+      for (const listener of eventListeners.get('plugin-manager/changed') ?? []) listener()
+    })
+    assert.match(textContent(overlayView.root), /diagnosticsOverlayLabel:\{"count":3\}/)
+
+    // Dismiss overlay again, then emit <3 long-animation-frame entries (ignored) and 3rd entry (panel warning only, NO overlay pill!)
+    act(() => overlayView.root.findByProps({ 'data-atlas-dev-diag-pill-dismiss': '' }).props.onClick())
+    assert.equal(overlayView.toJSON(), null)
+    const loafEntry = {
+      duration: 180,
+      blockingDuration: 130,
+      startTime: 1000,
+      scripts: [{ sourceURL: 'http://127.0.0.1:47311/plugins/@miorin/dsh-slow-demo/client.js' }],
+    }
+    act(() => { perfCallback?.({ getEntries: () => [loafEntry, loafEntry] }) })
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-kind': 'long-frame' }).length, 0)
+    act(() => { perfCallback?.({ getEntries: () => [loafEntry] }) })
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-kind': 'long-frame' }).length, 1)
+    assert.equal(overlayView.toJSON(), null)
+
+    // Clear button drops transient crash & long-frame records while keeping still-abdicated snapshot slots
+    act(() => {
+      panelView!.root.findByProps({ 'data-atlas-dev-diagnostics-clear': '' }).props.onClick()
+    })
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-kind': 'long-frame' }).length, 0)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-premount-broken' }).length, 1)
+  } finally {
+    globalThis.PerformanceObserver = originalPerfObserver
+    globalThis.fetch = originalFetch
+    for (const view of views) act(() => view.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
+  assert.equal(perfDisconnected, true)
+  assert.equal(entryErrorListener, undefined)
 })

@@ -35,6 +35,11 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   父包处于 npm 模式时，成员只显示来源并提示先切换父包。
   `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
   三个插槽均以 `@miorin/dsh-atlas-dev` 注册，详情徽章仍与 `@miorin/dsh-local-plugin-reload` 联动。
+- **运行期退槽与长帧显影**：`src/client/runtime-diagnostics.ts` 仅依赖公开的 `ctx.slots.onEntryError()`、
+  `ctx.slots.snapshot()`、可选 `ctx.get('modules')` 与被动 `PerformanceObserver`（`long-animation-frame`）。
+  插槽崩溃/静默退槽或客户端模块加载失败时通过 `shell.overlay`（`id: '@miorin/dsh-atlas-dev:diagnostics'`）
+  亮起琥珀色胶囊，并在本面板、对应插件详情页徽章与分区及总控卡快捷入口同步标示；
+  单包 15 秒内累计 ≥ 3 次 ≥ 100 ms 的归因阻塞帧仅在面板与详情页提示，不弹全局胶囊。
 
 ## 本地安装与开发检查
 

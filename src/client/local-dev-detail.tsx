@@ -11,6 +11,7 @@ import {
   SegmentedControl,
   StateDot,
   Tag,
+  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
@@ -22,7 +23,13 @@ import {
 } from '../lib/local-dev-types.js'
 import type { DetailStore, SwitchRequest } from './detail-store.js'
 import { localDevErrorKey } from './labels.js'
-import { CSS } from './styles.js'
+import type {
+  RuntimeDiagnosticsSnapshot,
+  RuntimeDiagnosticsStore,
+  SlotFaultKind,
+  SlotFaultRecord,
+} from './runtime-diagnostics.js'
+import { CSS, OVERLAY_PILL_CSS } from './styles.js'
 
 export type TranslateFn = PropsLocale<'dsh-atlas-dev'>['t']
 export type ResolveTextFn = LocaleRuntime['resolveText']
@@ -30,6 +37,7 @@ type LocalizedText = Parameters<ResolveTextFn>[0]
 
 interface LocalDevBadgeProps extends PluginDetailProps {
   readonly store: DetailStore
+  readonly diagnostics?: RuntimeDiagnosticsStore
   readonly t: TranslateFn
 }
 
@@ -45,6 +53,161 @@ interface LocalDevDetailProps extends LocalDevActionProps {
 type SubjectTarget =
   | { readonly kind: 'bundle'; readonly packageName: string }
   | { readonly kind: 'row'; readonly packageName: string; readonly moduleName: string }
+
+function diagnosticSubject(subject: PluginDetailProps['subject']): { readonly packageName: string; readonly memberName?: string } | undefined {
+  if (subject.kind === 'bundle') {
+    return { packageName: subject.pkg.name }
+  }
+  if (subject.kind === 'row') {
+    return { packageName: subject.pkg.name, memberName: packageNameOf(subject.row.moduleName) }
+  }
+  return undefined
+}
+
+function useDiagnostics(diagnostics: RuntimeDiagnosticsStore | undefined): RuntimeDiagnosticsSnapshot | undefined {
+  const subscribe = useCallback((listener: () => void) => (diagnostics ? diagnostics.subscribe(listener) : () => {}), [diagnostics])
+  const getSnapshot = useCallback(() => diagnostics?.getSnapshot(), [diagnostics])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function faultKindLabel(kind: SlotFaultKind, t: TranslateFn): string {
+  if (kind === 'slot-retired') return t('diagnosticsRetiredTag')
+  if (kind === 'slot-crash') return t('diagnosticsCrashTag')
+  if (kind === 'module-error') return t('diagnosticsModuleErrorTag')
+  return t('diagnosticsLongFrameTag')
+}
+
+export function faultSummaryText(record: SlotFaultRecord, t: TranslateFn): string {
+  if (record.kind === 'long-frame' && record.maxDurationMs !== undefined) {
+    return t('diagnosticsLongFrameSummary', { count: record.count, ms: record.maxDurationMs })
+  }
+  return record.message
+}
+
+export function RuntimeDiagnosticsList({
+  records,
+  t,
+  onOpenPackage,
+  inline,
+  onClear,
+}: {
+  readonly records: readonly SlotFaultRecord[]
+  readonly t: TranslateFn
+  readonly onOpenPackage?: (packageName: string) => void
+  readonly inline?: boolean
+  readonly onClear?: () => void
+}) {
+  if (records.length === 0) return null
+  return (
+    <section
+      className={inline ? 'dsh-atlas-dev-diag dsh-atlas-dev-diag-inline' : 'dsh-atlas-dev-diag'}
+      data-atlas-dev-diagnostics=""
+      role="status"
+    >
+      <div className="dsh-atlas-dev-diag-head">
+        <h4 className="dsh-atlas-dev-diag-title">
+          <StateDot state="warning" size={10} />
+          <span>{t('diagnosticsTitle')}</span>
+          <Tag tone="warning" className="dsh-atlas-dev-tag">{t('diagnosticsBadgeCount', { count: records.length })}</Tag>
+        </h4>
+        {onClear && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-atlas-dev-diagnostics-clear=""
+            onClick={onClear}
+          >
+            {t('diagnosticsClear')}
+          </Button>
+        )}
+      </div>
+      <ul className="dsh-atlas-dev-diag-list">
+        {records.map(record => (
+          <li
+            key={record.id}
+            className="dsh-atlas-dev-diag-item"
+            data-atlas-dev-fault-kind={record.kind}
+            data-atlas-dev-fault-pkg={record.packageName}
+            data-atlas-dev-fault-slot={record.slotKey}
+          >
+            <div className="dsh-atlas-dev-diag-meta">
+              <Tag tone="warning" className="dsh-atlas-dev-tag">{faultKindLabel(record.kind, t)}</Tag>
+              {record.packageName && (
+                <span className="dsh-atlas-dev-diag-pkg">{record.packageName}</span>
+              )}
+              {record.packageName && onOpenPackage && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="dsh-atlas-dev-open"
+                  aria-label={t('openBundleDetails', { name: record.packageName })}
+                  icon={<OpenDetailsIcon />}
+                  onClick={() => onOpenPackage(record.packageName!)}
+                />
+              )}
+              {record.slotKey && (
+                <span className="dsh-atlas-dev-diag-slot">{t('diagnosticsSlotLabel', { slot: record.slotKey })}</span>
+              )}
+              {record.count > 1 && record.kind !== 'long-frame' && (
+                <span className="dsh-atlas-dev-count">×{record.count}</span>
+              )}
+            </div>
+            <p className="dsh-atlas-dev-diag-msg">{faultSummaryText(record, t)}</p>
+            {record.stackLine && <code className="dsh-atlas-dev-diag-stack">{record.stackLine}</code>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function RuntimeDiagnosticsPill({
+  diagnostics,
+  t,
+  onOpenDevPanel,
+}: {
+  readonly diagnostics: RuntimeDiagnosticsStore
+  readonly t: TranslateFn
+  readonly onOpenDevPanel?: () => void
+}) {
+  const snap = useDiagnostics(diagnostics)
+  if (!snap || !snap.showOverlayPill) return null
+
+  const firstHard = snap.records.find(r => r.kind !== 'long-frame')
+  const detailHint = firstHard
+    ? [firstHard.packageName, firstHard.slotKey, firstHard.message].filter(Boolean).join(' · ')
+    : t('diagnosticsOverlayTooltip')
+
+  return (
+    <>
+      <style>{OVERLAY_PILL_CSS}</style>
+      <div className="dsh-atlas-dev-pill-wrap" data-atlas-dev-diag-pill="" role="status">
+        <Tooltip label={detailHint} side="top" portal delayMs={200}>
+          <button
+            type="button"
+            className="dsh-atlas-dev-pill-main"
+            data-atlas-dev-diag-pill-open=""
+            onClick={() => { onOpenDevPanel?.() }}
+          >
+            <StateDot state="warning" size={10} />
+            <span className="dsh-atlas-dev-pill-text">
+              {t('diagnosticsOverlayLabel', { count: snap.hardFaultCount })}
+            </span>
+          </button>
+        </Tooltip>
+        <button
+          type="button"
+          className="dsh-atlas-dev-pill-dismiss"
+          data-atlas-dev-diag-pill-dismiss=""
+          aria-label={t('diagnosticsDismiss')}
+          onClick={() => { diagnostics.dismissOverlay() }}
+        >
+          ×
+        </button>
+      </div>
+    </>
+  )
+}
 
 function subjectTarget(subject: PluginDetailProps['subject']): SubjectTarget | undefined {
   if (subject.kind === 'bundle') {
@@ -243,6 +406,7 @@ export function MemberLocalDevList({
   busyMemberName,
   canSwitch,
   idPrefix,
+  diagnostics,
   t,
   onAction,
 }: {
@@ -253,14 +417,19 @@ export function MemberLocalDevList({
   readonly busyMemberName?: string
   readonly canSwitch: boolean
   readonly idPrefix: string
+  readonly diagnostics?: RuntimeDiagnosticsStore
   readonly t: TranslateFn
   readonly onAction: (request: SwitchRequest) => void
 }) {
+  const diagSnap = useDiagnostics(diagnostics)
   return (
     <>
       <ul className="dsh-atlas-dev-member-list">
         {status.members.map((member, index) => {
           const display = resolveMemberDisplay(bundleInfo, member.name, resolveText)
+          const memberFaults = diagSnap
+            ? diagSnap.records.filter(r => r.packageName === member.name)
+            : []
           return (
             <li
               key={member.name}
@@ -275,7 +444,17 @@ export function MemberLocalDevList({
                     : <PluginArtworkSubagent size={15} />}
                 </span>
                 <div className="dsh-atlas-dev-member-copy">
-                  <div className="dsh-atlas-dev-member-title">{display.title}</div>
+                  <div className="dsh-atlas-dev-member-title">
+                    <span>{display.title}</span>
+                    {memberFaults.length > 0 && (
+                      <>
+                        {' '}
+                        <Tag tone="warning" className="dsh-atlas-dev-tag">
+                          {t('diagnosticsBadgeCount', { count: memberFaults.length })}
+                        </Tag>
+                      </>
+                    )}
+                  </div>
                   {!member.available && (
                     <p className="dsh-atlas-dev-status" title={member.issue}>
                       {t('memberUnavailable')}
@@ -322,30 +501,49 @@ function useDetail(store: DetailStore, packageName: string | undefined) {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-export function LocalDevBadge({ subject, store, t }: LocalDevBadgeProps) {
+export function LocalDevBadge({ subject, store, diagnostics, t }: LocalDevBadgeProps) {
   const target = subjectTarget(subject)
+  const diagTarget = diagnosticSubject(subject)
   const { status } = useDetail(store, target?.packageName)
+  const diagSnap = useDiagnostics(diagnostics)
+  const memberNames = status?.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
+  const faults = diagSnap && diagTarget
+    ? diagSnap.records.filter(r =>
+        diagTarget.memberName !== undefined
+          ? r.packageName === diagTarget.memberName
+          : r.packageName === diagTarget.packageName || (r.packageName !== undefined && memberNames?.has(r.packageName)),
+      )
+    : []
 
-  if (target === undefined || status === undefined || status.mode !== 'local') return null
-
-  if (target.kind === 'row') {
-    const member = matchMember(status.members, target.moduleName)
-    if (member?.mode !== 'local') return null
-    return (
-      <>
-        <style>{CSS}</style>
-        <span className="dsh-atlas-dev-tags" data-atlas-local-badges={member.name}>
-          <Tag tone="info" className="dsh-atlas-dev-tag">{t('localSourceTag')}</Tag>
-        </span>
-      </>
-    )
+  let localTag: string | undefined
+  let badgeKey = diagTarget?.memberName ?? diagTarget?.packageName ?? ''
+  if (target !== undefined && status !== undefined && status.mode === 'local') {
+    if (target.kind === 'row') {
+      const member = matchMember(status.members, target.moduleName)
+      if (member?.mode === 'local') {
+        localTag = t('localSourceTag')
+        badgeKey = member.name
+      }
+    } else {
+      localTag = localTagText(status, t)
+      badgeKey = status.packageName
+    }
   }
+
+  if (localTag === undefined && faults.length === 0) return null
 
   return (
     <>
       <style>{CSS}</style>
-      <span className="dsh-atlas-dev-tags" data-atlas-local-badges={status.packageName}>
-        <Tag tone="info" className="dsh-atlas-dev-tag">{localTagText(status, t)}</Tag>
+      <span className="dsh-atlas-dev-tags" data-atlas-local-badges={badgeKey}>
+        {localTag !== undefined && (
+          <Tag tone="info" className="dsh-atlas-dev-tag">{localTag}</Tag>
+        )}
+        {faults.length > 0 && (
+          <Tag tone="warning" className="dsh-atlas-dev-tag" data-atlas-dev-diag-badge="">
+            {faults.length === 1 ? faultKindLabel(faults[0].kind, t) : t('diagnosticsBadgeCount', { count: faults.length })}
+          </Tag>
+        )}
       </span>
     </>
   )
@@ -393,10 +591,12 @@ export function LocalDevDetailAction({ subject, store, t, canSwitch }: LocalDevA
   )
 }
 
-export function LocalDevDetailSection({ subject, store, t, canSwitch, manager, resolveText }: LocalDevDetailProps) {
+export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitch, manager, resolveText }: LocalDevDetailProps) {
   const target = subjectTarget(subject)
+  const diagTarget = diagnosticSubject(subject)
   const packageName = target?.packageName
   const { status, workingMember, inspectError, switchError, restartRequired } = useDetail(store, packageName)
+  const diagSnap = useDiagnostics(diagnostics)
   const [bundleInfo, setBundleInfo] = useState<BundleInfo>()
   const sectionId = useId()
   const showMembers = target?.kind === 'bundle' && status?.manageable && status.members.length > 0
@@ -410,68 +610,93 @@ export function LocalDevDetailSection({ subject, store, t, canSwitch, manager, r
     return () => { active = false }
   }, [showMembers, packageName, manager, status?.currentSource, status?.currentVersion])
 
-  if (target === undefined || (status?.manageable === false && switchError === undefined)) return null
-  const member = target.kind === 'row' && status !== undefined ? matchMember(status.members, target.moduleName) : undefined
-  if (target.kind === 'row' && status !== undefined && member === undefined) return null
+  const memberNames = status?.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
+  const faults = diagSnap && diagTarget
+    ? diagSnap.records.filter(r =>
+        diagTarget.memberName !== undefined
+          ? r.packageName === diagTarget.memberName
+          : r.packageName === diagTarget.packageName || (r.packageName !== undefined && memberNames?.has(r.packageName)),
+      )
+    : []
 
-  const working = workingMember !== undefined
-  const error = switchError ?? inspectError
-  const missingCheckout = target.kind === 'bundle' && status?.mode === 'npm' && !status.localCheckoutAvailable
-  const promote = target.kind === 'bundle' && status?.mode === 'local' && status.canSwitchToLocal
-  const parentNpm = member !== undefined && status?.mode === 'npm'
-  const missingMember = member !== undefined && !member.available && !parentNpm
-  if (!showMembers && !promote && !parentNpm && !missingMember && !missingCheckout
-    && !working && !restartRequired && !error) return null
+  const member = target?.kind === 'row' && status !== undefined ? matchMember(status.members, target.moduleName) : undefined
+  const manageableVisible = target !== undefined
+    && !(status?.manageable === false && switchError === undefined)
+    && !(target.kind === 'row' && status !== undefined && member === undefined)
+
+  const working = manageableVisible && workingMember !== undefined
+  const error = manageableVisible ? (switchError ?? inspectError) : undefined
+  const missingCheckout = manageableVisible && target.kind === 'bundle' && status?.mode === 'npm' && !status.localCheckoutAvailable
+  const promote = manageableVisible && target.kind === 'bundle' && status?.mode === 'local' && status.canSwitchToLocal
+  const parentNpm = manageableVisible && member !== undefined && status?.mode === 'npm'
+  const missingMember = manageableVisible && member !== undefined && !member.available && !parentNpm
+  const hasSourceBody = Boolean(
+    (manageableVisible && showMembers) || promote || parentNpm || missingMember || missingCheckout || working || restartRequired || error,
+  )
+  if (!hasSourceBody && faults.length === 0) return null
 
   return (
-    <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={member?.name ?? target.packageName}>
+    <section className="dsh-atlas-dev-detail" data-atlas-local-dev-section={member?.name ?? diagTarget?.memberName ?? diagTarget?.packageName}>
       <style>{CSS}</style>
-      <div className="dsh-atlas-dev-detail-head">
-        <h4>{t('localDevTitle')}</h4>
-        {promote && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="dsh-atlas-dev-promote"
-            data-atlas-dev-promote={target.packageName}
-            disabled={working || !canSwitch}
-            onClick={() => { void store.switchSource({ action: 'switch', packageName: target.packageName, mode: 'local' }) }}
-          >
-            {t('switchAllToLocal')}
-          </Button>
-        )}
-      </div>
-      {missingCheckout && <p className="dsh-atlas-dev-status" title={status.localCheckoutIssue}>{t('localCheckoutUnavailable')}</p>}
-      {parentNpm && <p className="dsh-atlas-dev-status">{t('parentNpmHint')}</p>}
-      {missingMember && <p className="dsh-atlas-dev-status" title={member.issue}>{t('memberUnavailable')}</p>}
-      {showMembers && status !== undefined && (
-        <div className="dsh-atlas-dev-detail-members">
-          <div className="dsh-atlas-dev-detail-members-head">
-            <span>{t('membersSectionTitle')}</span>
-            <CountPill status={status} />
-          </div>
-          <div className="dsh-atlas-dev-members-body" data-atlas-dev-members-body={target.packageName}>
-            <MemberLocalDevList
-              status={status}
-              bundleInfo={bundleInfo?.name === target.packageName ? bundleInfo : undefined}
-              resolveText={resolveText}
-              busy={working}
-              busyMemberName={typeof workingMember === 'string' ? workingMember : undefined}
-              canSwitch={canSwitch}
-              idPrefix={sectionId}
-              t={t}
-              onAction={req => { void store.switchSource(req) }}
-            />
-          </div>
-        </div>
+      {faults.length > 0 && (
+        <RuntimeDiagnosticsList
+          inline
+          records={faults}
+          t={t}
+          onClear={diagnostics ? () => diagnostics.clearRecords() : undefined}
+        />
       )}
-      {working && <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>}
-      {restartRequired && <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>}
-      {error && (
-        <div role="alert">
-          <p className="dsh-atlas-dev-status" data-error="">{t(localDevErrorKey(error.error))}</p>
-          {error.detail && <code className="dsh-atlas-dev-status">{error.detail}</code>}
-        </div>
+      {hasSourceBody && target !== undefined && (
+        <>
+          <div className="dsh-atlas-dev-detail-head">
+            <h4>{t('localDevTitle')}</h4>
+            {promote && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="dsh-atlas-dev-promote"
+                data-atlas-dev-promote={target.packageName}
+                disabled={working || !canSwitch}
+                onClick={() => { void store.switchSource({ action: 'switch', packageName: target.packageName, mode: 'local' }) }}
+              >
+                {t('switchAllToLocal')}
+              </Button>
+            )}
+          </div>
+          {missingCheckout && <p className="dsh-atlas-dev-status" title={status.localCheckoutIssue}>{t('localCheckoutUnavailable')}</p>}
+          {parentNpm && <p className="dsh-atlas-dev-status">{t('parentNpmHint')}</p>}
+          {missingMember && <p className="dsh-atlas-dev-status" title={member.issue}>{t('memberUnavailable')}</p>}
+          {showMembers && status !== undefined && (
+            <div className="dsh-atlas-dev-detail-members">
+              <div className="dsh-atlas-dev-detail-members-head">
+                <span>{t('membersSectionTitle')}</span>
+                <CountPill status={status} />
+              </div>
+              <div className="dsh-atlas-dev-members-body" data-atlas-dev-members-body={target.packageName}>
+                <MemberLocalDevList
+                  status={status}
+                  bundleInfo={bundleInfo?.name === target.packageName ? bundleInfo : undefined}
+                  resolveText={resolveText}
+                  busy={working}
+                  busyMemberName={typeof workingMember === 'string' ? workingMember : undefined}
+                  canSwitch={canSwitch}
+                  idPrefix={sectionId}
+                  diagnostics={diagnostics}
+                  t={t}
+                  onAction={req => { void store.switchSource(req) }}
+                />
+              </div>
+            </div>
+          )}
+          {working && <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>}
+          {restartRequired && <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>}
+          {error && (
+            <div role="alert">
+              <p className="dsh-atlas-dev-status" data-error="">{t(localDevErrorKey(error.error))}</p>
+              {error.detail && <code className="dsh-atlas-dev-status">{error.detail}</code>}
+            </div>
+          )}
+        </>
       )}
     </section>
   )

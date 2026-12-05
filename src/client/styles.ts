@@ -358,6 +358,88 @@ export const CSS = `
   margin: 2px 0 0 6px;
   padding: 2px 0 2px 14px;
 }
+.dsh-atlas-dev-diag {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 38%, var(--dsw-alias-border-l2));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 6%, transparent);
+}
+.dsh-atlas-dev-diag-inline {
+  margin-bottom: 0;
+  padding: 8px 10px;
+}
+.dsh-atlas-dev-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dsh-atlas-dev-diag-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-atlas-dev-diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.dsh-atlas-dev-diag-item {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+.dsh-atlas-dev-diag-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.dsh-atlas-dev-diag-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-diag-pkg {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-slot {
+  font-family: monospace;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-msg {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-diag-stack {
+  display: block;
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
 .dsh-atlas-dev-expand-toggle:focus-visible,
 .dsh-atlas-dev-open:focus-visible,
 .dsh-atlas-dev-expand-all:focus-visible,
@@ -502,6 +584,86 @@ export const SHORTCUT_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .dsh-atlas-dev-shortcut,
   .dsh-atlas-dev-shortcut-open {
+    transition: none;
+  }
+}
+`
+
+// Floating shell.overlay alert pill: completely absent when healthy; renders a compact amber
+// status pill at the bottom-right corner with pointer-events opt-in when a slot retires or crashes.
+export const OVERLAY_PILL_CSS = `
+.dsh-atlas-dev-pill-wrap {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 3px 4px 3px 6px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 55%, var(--dsw-alias-border-l2));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-floating, var(--dsw-alias-bg-primary));
+  box-shadow: 0 4px 16px color-mix(in srgb, #000 14%, transparent);
+  pointer-events: auto;
+}
+.dsh-atlas-dev-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.dsh-atlas-dev-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-atlas-dev-pill-dismiss {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.dsh-atlas-dev-pill-main:focus-visible,
+.dsh-atlas-dev-pill-dismiss:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .dsh-atlas-dev-pill-main:hover,
+  .dsh-atlas-dev-pill-dismiss:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-atlas-dev-pill-main,
+  .dsh-atlas-dev-pill-dismiss {
     transition: none;
   }
 }
