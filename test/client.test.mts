@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance } from 'react-test-renderer'
 
-let registration: { id: string; factory: (require: (id: string) => unknown) => { inject: string[]; apply: (ctx: unknown) => void } }
+let registration: { id: string; factory: (require: (id: string) => unknown) => { name?: string; inject: string[]; apply: (ctx: unknown) => void } }
 ;(globalThis as Record<string, unknown>).window = {
   __ModuleLoader__: { load(entry: typeof registration) { registration = entry } },
 }
@@ -129,6 +129,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     return () => subscriptions.delete(event)
   }
 
+  assert.equal(plugin.name, '@miorin/dsh-atlas-dev')
   assert.deepEqual(plugin.inject, ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms'])
   plugin.apply({
     effect(install: () => () => void) { effects.push(install()) },
@@ -786,11 +787,13 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
   const effects: Array<() => void> = []
   const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
   const eventListeners = new Map<string, Set<() => void>>()
+  const entriesStateListeners = new Set<() => void>()
   const openedBundles: string[] = []
-  let entryErrorListener: ((key: string, reg: { registrant?: string }, error: unknown, info: { abdicated: boolean }) => void) | undefined
+  let entryErrorListener: ((key: string, reg: { registrant?: string; locale?: string; options?: Record<string, unknown> }, error: unknown, info: { abdicated: boolean }) => void) | undefined
   let perfCallback: ((list: { getEntries(): unknown[] }) => void) | undefined
   let perfDisconnected = false
   let moduleError: Error | undefined
+  let entriesFailures: Array<{ id: string; message: string }> = []
 
   const snapshotNodes: Array<Record<string, unknown>> = [
     {
@@ -856,8 +859,16 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
 
   const views: Array<ReturnType<typeof create>> = []
   try {
+    let installedEffects = 0
     plugin.apply({
-      effect(install: () => () => void) { effects.push(install()) },
+      effect(install: () => () => void) {
+        if (installedEffects === 0) {
+          // Verify diagnostics store stays inert before ctx.effect starts it
+          assert.equal(entryErrorListener, undefined)
+        }
+        installedEffects += 1
+        effects.push(install())
+      },
       on(event: string, listener: () => void) {
         let set = eventListeners.get(event)
         if (!set) {
@@ -871,14 +882,47 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
         if (name === 'pluginNavigation') return { openBundle: (pkg: string) => openedBundles.push(pkg) }
         if (name === 'modules') {
           return {
-            manifest: { plugins: [{ id: '@miorin/dsh-load-broken' }] },
+            manifest: {
+              plugins: [
+                { id: '@miorin/dsh-load-broken' },
+                { id: '@miorin/dsh-acp-agents' },
+                { id: '@miorin/dsh-watched-sessions' },
+                { id: '@miorin/dsh-premount-broken' },
+                { id: '@miorin/dsh-crash-demo' },
+                { id: '@miorin/dsh-hung' },
+              ],
+            },
+            entries: {
+              state: {
+                getSnapshot: () => ({ syncing: false, failures: entriesFailures }),
+                subscribe: (listener: () => void) => {
+                  entriesStateListeners.add(listener)
+                  return () => { entriesStateListeners.delete(listener) }
+                },
+              },
+            },
             importError: (id: string) => (id === '@miorin/dsh-load-broken' ? moduleError : undefined),
           }
         }
         return undefined
       },
       remote: {
-        pluginManager: { listBundles: async () => ({ ok: true, value: [] }) },
+        pluginManager: {
+          listBundles: async () => ({
+            ok: true,
+            value: [
+              { name: '@miorin/dsh-premount-broken', rows: [] },
+              { name: '@miorin/dsh-crash-demo', rows: [] },
+              { name: '@miorin/dsh-acp-agents', rows: [] },
+              { name: '@miorin/dsh-load-broken', rows: [] },
+              { name: '@miorin/dsh-hung', rows: [] },
+              {
+                name: '@miorin/dsh-atlas-list',
+                rows: [{ rowId: 'watched', moduleName: '@miorin/dsh-watched-sessions' }],
+              },
+            ],
+          }),
+        },
         $on: (event: string, listener: () => void) => {
           let set = eventListeners.get(event)
           if (!set) {
@@ -927,11 +971,15 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
       t,
       useRemoteAccess: () => true,
     }))
+    const aggregateBadgeView = create(createElement(DetailBadge as never, {
+      subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-list', installed: true, official: false } },
+      t,
+    }))
     let panelView: ReturnType<typeof create>
     await act(async () => {
       panelView = create(createElement(DevPanel as never, { view: 'page', useRemoteAccess: () => true }))
     })
-    views.push(overlayView, badgeView, shadowedBadgeView, sectionView, panelView!)
+    views.push(overlayView, badgeView, shadowedBadgeView, sectionView, aggregateBadgeView, panelView!)
 
     // Pre-mount abdication detected; shadowed built-in NOT flagged
     assert.ok(overlayView.root.findByProps({ 'data-atlas-dev-diag-pill': '' }))
@@ -945,7 +993,7 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     act(() => overlayView.root.findByProps({ 'data-atlas-dev-diag-pill-dismiss': '' }).props.onClick())
     assert.equal(overlayView.toJSON(), null)
 
-    // Live onEntryError with minified registrant ("WC") falls back to options.id package identity
+    // Live onEntryError with minified registrant ("WC") joins 1-to-1 with snapshot by SlotCore occupant key
     const crashError = new Error('cannot get property "remote.agentPresets" without inject')
     crashError.stack = 'Error: cannot get property "remote.agentPresets" without inject\n    at DemoButton (client.js:42:9)'
     snapshotNodes.push({
@@ -959,7 +1007,7 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     act(() => {
       entryErrorListener?.(
         'conversation.hero.options',
-        { registrant: 'WC', options: { id: '@miorin/dsh-crash-demo:action' } } as never,
+        { registrant: 'WC', options: { id: '@miorin/dsh-crash-demo:action', priority: 0 } },
         crashError,
         { abdicated: true },
       )
@@ -971,14 +1019,92 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     assert.match(sectionText, /remote\.agentPresets/)
     assert.match(sectionText, /at DemoButton \(client\.js:42:9\)/)
 
-    // Module import error surfaced on refresh
+    // Custom options.id ("acp-activity") + locale ("dsh-acp-agents") with minified registrant ("WC")
+    // resolves cleanly to @miorin/dsh-acp-agents via PluginCatalog without duplicate snapshot row!
+    snapshotNodes.push({
+      type: 'slot',
+      name: 'sidebar.footer.action',
+      kind: 'list',
+      scope: 'root',
+      occupants: [{ registrant: 'WC', id: 'acp-activity', priority: 0, active: false }],
+      children: [],
+    })
+    act(() => {
+      entryErrorListener?.(
+        'sidebar.footer.action',
+        { registrant: 'WC', locale: 'dsh-acp-agents', options: { id: 'acp-activity', priority: 0 } },
+        new Error('acp crash'),
+        { abdicated: true },
+      )
+    })
+    const acpRows = panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-acp-agents' })
+    assert.equal(acpRows.length, 1, 'should join snapshot and onEntryError 1-to-1 via occupant key')
+    assert.equal(acpRows[0].findAll(n => n.type === 'button' && n.props['data-atlas-dev-fault-open'] === '@miorin/dsh-acp-agents').length, 1)
+
+    // Aggregate member fault (@miorin/dsh-watched-sessions inside @miorin/dsh-atlas-list) lights up
+    // the parent aggregate badge AND wires the jump button to the owning aggregate (@miorin/dsh-atlas-list)
+    snapshotNodes.push({
+      type: 'slot',
+      name: 'shell.overlay',
+      kind: 'list',
+      scope: 'root',
+      occupants: [{ registrant: 'WC', id: 'dsh-watched-sessions', priority: 0, active: false }],
+      children: [],
+    })
+    act(() => {
+      entryErrorListener?.(
+        'shell.overlay',
+        { registrant: 'WC', locale: 'dsh-watched-sessions', options: { id: 'dsh-watched-sessions', priority: 0 } },
+        new Error('watched crash'),
+        { abdicated: true },
+      )
+    })
+    assert.ok(aggregateBadgeView.root.findByProps({ 'data-atlas-dev-diag-badge': '' }))
+    const watchedRow = panelView!.root.findByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-watched-sessions' })
+    const jumpToAggregate = watchedRow.find(n => n.type === 'button' && n.props['data-atlas-dev-fault-open'] === '@miorin/dsh-atlas-list')
+    act(() => jumpToAggregate.props.onClick())
+    assert.equal(openedBundles.at(-1), '@miorin/dsh-atlas-list')
+
+    // Unmatched clue ("orphan-widget") displays its raw clue WITHOUT rendering a broken Open Details button
+    act(() => {
+      entryErrorListener?.(
+        'factory:custom-card',
+        { registrant: 'WC', options: { id: 'orphan-widget' } },
+        new Error('orphan factory crash'),
+        { abdicated: false },
+      )
+    })
+    const orphanRows = panelView!.root.findAllByProps({ 'data-atlas-dev-fault-slot': 'factory:custom-card' })
+    assert.equal(orphanRows.length, 1)
+    assert.match(textContent(orphanRows[0]), /orphan-widget/)
+    assert.equal(orphanRows[0].findAll(n => n.props['data-atlas-dev-fault-open'] !== undefined).length, 0)
+
+    // Module import error AND ClientEntries activation failure (`waiting for activation`)
     moduleError = new Error('module factory threw')
+    entriesFailures = [{ id: '@miorin/dsh-hung', message: 'client-modules: @miorin/dsh-hung is waiting for activation' }]
     act(() => {
       for (const listener of eventListeners.get('plugin-manager/changed') ?? []) listener()
     })
-    assert.match(textContent(overlayView.root), /diagnosticsOverlayLabel:\{"count":3\}/)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-load-broken' }).length, 1)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-hung' }).length, 1)
 
-    // Dismiss overlay again, then emit <3 long-animation-frame entries (ignored) and 3rd entry (panel warning only, NO overlay pill!)
+    // Recovery on HMR (`entries.state` subscriber) clears the recovered module failure automatically
+    entriesFailures = []
+    await act(async () => {
+      for (const listener of entriesStateListeners) listener()
+      await Promise.resolve()
+    })
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-hung' }).length, 0)
+
+    // Scoped Clear on @miorin/dsh-crash-demo DetailSection hides ONLY @miorin/dsh-crash-demo
+    act(() => {
+      sectionView.root.findByProps({ 'data-atlas-dev-diagnostics-clear': '' }).props.onClick()
+    })
+    assert.equal(sectionView.root.findAllByProps({ 'data-atlas-dev-diagnostics': '' }).length, 0)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-crash-demo' }).length, 0)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-premount-broken' }).length, 1)
+
+    // Dismiss overlay, then emit <3 long-animation-frame entries (ignored) and 3rd entry (panel warning only, NO pill)
     act(() => overlayView.root.findByProps({ 'data-atlas-dev-diag-pill-dismiss': '' }).props.onClick())
     assert.equal(overlayView.toJSON(), null)
     const loafEntry = {
@@ -993,12 +1119,27 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-kind': 'long-frame' }).length, 1)
     assert.equal(overlayView.toJSON(), null)
 
-    // Clear button drops transient crash & long-frame records while keeping still-abdicated snapshot slots
+    // Global Clear acknowledges all current faults WITHOUT re-popping the dismissed overlay pill
     act(() => {
       panelView!.root.findByProps({ 'data-atlas-dev-diagnostics-clear': '' }).props.onClick()
     })
-    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-kind': 'long-frame' }).length, 0)
-    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-premount-broken' }).length, 1)
+    assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-diagnostics': '' }).length, 0)
+    assert.equal(overlayView.toJSON(), null, 'clicking Clear must never re-pop a dismissed overlay pill')
+
+    // A subsequent new crash resurfaces with full stack trace and re-lights the overlay pill
+    const secondCrash = new Error('fresh reload crash')
+    secondCrash.stack = 'Error: fresh reload crash\n    at ReloadedButton (client.js:99:3)'
+    act(() => {
+      entryErrorListener?.(
+        'conversation.hero.options',
+        { registrant: 'WC', options: { id: '@miorin/dsh-crash-demo:action', priority: 0 } },
+        secondCrash,
+        { abdicated: true },
+      )
+    })
+    assert.ok(overlayView.root.findByProps({ 'data-atlas-dev-diag-pill': '' }))
+    assert.match(textContent(sectionView.root), /fresh reload crash/)
+    assert.match(textContent(sectionView.root), /at ReloadedButton \(client\.js:99:3\)/)
   } finally {
     globalThis.PerformanceObserver = originalPerfObserver
     globalThis.fetch = originalFetch
@@ -1007,4 +1148,5 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
   }
   assert.equal(perfDisconnected, true)
   assert.equal(entryErrorListener, undefined)
+  assert.equal(entriesStateListeners.size, 0)
 })

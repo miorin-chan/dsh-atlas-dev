@@ -35,11 +35,16 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   父包处于 npm 模式时，成员只显示来源并提示先切换父包。
   `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
   三个插槽均以 `@miorin/dsh-atlas-dev` 注册，详情徽章仍与 `@miorin/dsh-local-plugin-reload` 联动。
-- **运行期退槽与长帧显影**：`src/client/runtime-diagnostics.ts` 仅依赖公开的 `ctx.slots.onEntryError()`、
-  `ctx.slots.snapshot()`、可选 `ctx.get('modules')` 与被动 `PerformanceObserver`（`long-animation-frame`）。
-  插槽崩溃/静默退槽或客户端模块加载失败时通过 `shell.overlay`（`id: '@miorin/dsh-atlas-dev:diagnostics'`）
-  亮起琥珀色胶囊，并在本面板、对应插件详情页徽章与分区及总控卡快捷入口同步标示；
-  单包 15 秒内累计 ≥ 3 次 ≥ 100 ms 的归因阻塞帧仅在面板与详情页提示，不弹全局胶囊。
+- **运行期退槽与长帧显影**：由 `src/client/plugin-catalog.ts` 与 `src/client/runtime-diagnostics.ts` 按
+  「原始采集 → 已安装目录归属 → 纯投影与确认水位」三层解耦实现，仅依赖公开的 `ctx.slots.onEntryError()`、
+  `ctx.slots.snapshot()`、可选 `ctx.get('modules')`（含 `importError()` 与 `entries.state` 激活失败及热
+  重载订阅）与被动 `PerformanceObserver`（`long-animation-frame`），全部监听均在 `ctx.effect` 内启停。
+  退槽快照与崩溃事件按 `SlotCore` 唯一槽位主键 `(slot, key, id, priority)` 一对一关联，
+  并通过运行期已安装 bundle / 模块清单将压缩 `registrant`、无作用域 `id` 或 `locale` 还原为规范包名与所属可跳转 bundle；
+  「清除」动作推进确认水位（详情页仅确认当前插件，面板确认全部），
+  不会抹除堆栈证据或重新弹出已关闭的 `shell.overlay` 浮标，新故障或恢复后复发会自动重现。
+  单包 15 秒内累计 ≥ 3 次 ≥ 100 ms 的阻塞帧仅在脚本 URL 可明确归因到单包时（如懒加载分片或客户端 HMR 单独
+  热替换后的脚本；启动期多插件 combo 脚本 `/plugins/??...` 刻意跳过以避免误伤邻居）在面板与详情页提示，不弹全局胶囊。
 
 ## 本地安装与开发检查
 

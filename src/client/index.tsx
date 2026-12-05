@@ -56,6 +56,7 @@ const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
 const DETAIL_SECTION_SLOT = 'plugins.detail.section'
 const OVERLAY_SLOT = 'shell.overlay'
 const OVERLAY_ID = `${PACKAGE}:diagnostics`
+export const name = PACKAGE
 export const inject = ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms']
 
 type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get'>> & {
@@ -323,11 +324,13 @@ export function apply(ctx: ClientContext): void {
         if (overviewRes.ok) {
           setOverview(overviewRes.value)
           setLoadError(undefined)
+          diagnostics.updateCatalog({ overviewBundles: overviewRes.value.bundles })
         } else {
           setLoadError({ code: overviewRes.error, detail: overviewRes.detail })
         }
         if (listRes.ok && 'value' in listRes) {
           setBundleMeta(new Map(listRes.value.map(item => [item.name, item])))
+          diagnostics.updateCatalog({ bundles: listRes.value })
         }
         setLoading(false)
       })
@@ -423,12 +426,8 @@ export function apply(ctx: ClientContext): void {
       || workspaceDir.trim() === ''
       || pathDirty
 
-    const countBundleFaults = (status: BundleLocalDevStatus): number => {
-      const memberSet = status.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
-      return diagSnap.records.filter(r =>
-        r.packageName === status.packageName || (r.packageName !== undefined && memberSet?.has(r.packageName)),
-      ).length
-    }
+    const countBundleFaults = (status: BundleLocalDevStatus): number =>
+      diagnostics.forTarget({ packageName: status.packageName }).length
 
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
@@ -437,7 +436,7 @@ export function apply(ctx: ClientContext): void {
             records={diagSnap.records}
             t={t}
             onOpenPackage={canNavigate ? (pkg => { getPluginNavigation()?.openBundle(pkg) }) : undefined}
-            onClear={() => diagnostics.clearRecords()}
+            onClear={() => diagnostics.acknowledgeAll()}
           />
         )}
         <section className="dsh-atlas-dev-workspace" aria-busy={saving}>
@@ -553,10 +552,21 @@ export function apply(ctx: ClientContext): void {
 
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
   ctx.effect(() => {
+    const stopDiagnostics = diagnostics.start()
+    const syncBundlesCatalog = () => {
+      if (typeof manager.listBundles !== 'function') return
+      void manager.listBundles().then(result => {
+        if (!disposed && result.ok && 'value' in result) {
+          diagnostics.updateCatalog({ bundles: result.value })
+        }
+      }).catch(() => {})
+    }
+    syncBundlesCatalog()
     const refreshFromHost = () => {
       if (!disposed) {
         emitUpdate()
         diagnostics.refresh()
+        syncBundlesCatalog()
       }
     }
     const changed = ctx.remote.$on('plugin-manager/changed', refreshFromHost)
@@ -668,7 +678,7 @@ export function apply(ctx: ClientContext): void {
       formChanged()
       reset()
       changed()
-      diagnostics.dispose()
+      stopDiagnostics()
     }
   }, `${NS}: detail panel`)
 }

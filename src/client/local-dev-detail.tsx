@@ -132,17 +132,18 @@ export function RuntimeDiagnosticsList({
           >
             <div className="dsh-atlas-dev-diag-meta">
               <Tag tone="warning" className="dsh-atlas-dev-tag">{faultKindLabel(record.kind, t)}</Tag>
-              {record.packageName && (
-                <span className="dsh-atlas-dev-diag-pkg">{record.packageName}</span>
+              {record.displaySubject && (
+                <span className="dsh-atlas-dev-diag-pkg">{record.displaySubject}</span>
               )}
-              {record.packageName && onOpenPackage && (
+              {record.bundleName && onOpenPackage && (
                 <Button
                   variant="ghost"
                   size="sm"
                   className="dsh-atlas-dev-open"
-                  aria-label={t('openBundleDetails', { name: record.packageName })}
+                  data-atlas-dev-fault-open={record.bundleName}
+                  aria-label={t('openBundleDetails', { name: record.bundleName })}
                   icon={<OpenDetailsIcon />}
-                  onClick={() => onOpenPackage(record.packageName!)}
+                  onClick={() => onOpenPackage(record.bundleName!)}
                 />
               )}
               {record.slotKey && (
@@ -175,7 +176,7 @@ export function RuntimeDiagnosticsPill({
 
   const firstHard = snap.records.find(r => r.kind !== 'long-frame')
   const detailHint = firstHard
-    ? [firstHard.packageName, firstHard.slotKey, firstHard.message].filter(Boolean).join(' · ')
+    ? [firstHard.displaySubject, firstHard.slotKey, firstHard.message].filter(Boolean).join(' · ')
     : t('diagnosticsOverlayTooltip')
 
   return (
@@ -421,14 +422,14 @@ export function MemberLocalDevList({
   readonly t: TranslateFn
   readonly onAction: (request: SwitchRequest) => void
 }) {
-  const diagSnap = useDiagnostics(diagnostics)
+  useDiagnostics(diagnostics)
   return (
     <>
       <ul className="dsh-atlas-dev-member-list">
         {status.members.map((member, index) => {
           const display = resolveMemberDisplay(bundleInfo, member.name, resolveText)
-          const memberFaults = diagSnap
-            ? diagSnap.records.filter(r => r.packageName === member.name)
+          const memberFaults = diagnostics
+            ? diagnostics.forTarget({ packageName: status.packageName, memberName: member.name })
             : []
           return (
             <li
@@ -505,14 +506,12 @@ export function LocalDevBadge({ subject, store, diagnostics, t }: LocalDevBadgeP
   const target = subjectTarget(subject)
   const diagTarget = diagnosticSubject(subject)
   const { status } = useDetail(store, target?.packageName)
-  const diagSnap = useDiagnostics(diagnostics)
-  const memberNames = status?.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
-  const faults = diagSnap && diagTarget
-    ? diagSnap.records.filter(r =>
-        diagTarget.memberName !== undefined
-          ? r.packageName === diagTarget.memberName
-          : r.packageName === diagTarget.packageName || (r.packageName !== undefined && memberNames?.has(r.packageName)),
-      )
+  useDiagnostics(diagnostics)
+  useEffect(() => {
+    if (status !== undefined) diagnostics?.updateCatalog({ bundleStatus: status })
+  }, [diagnostics, status])
+  const faults = diagnostics && diagTarget
+    ? diagnostics.forTarget(diagTarget)
     : []
 
   let localTag: string | undefined
@@ -596,7 +595,10 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
   const diagTarget = diagnosticSubject(subject)
   const packageName = target?.packageName
   const { status, workingMember, inspectError, switchError, restartRequired } = useDetail(store, packageName)
-  const diagSnap = useDiagnostics(diagnostics)
+  useDiagnostics(diagnostics)
+  useEffect(() => {
+    if (status !== undefined) diagnostics?.updateCatalog({ bundleStatus: status })
+  }, [diagnostics, status])
   const [bundleInfo, setBundleInfo] = useState<BundleInfo>()
   const sectionId = useId()
   const showMembers = target?.kind === 'bundle' && status?.manageable && status.members.length > 0
@@ -610,13 +612,8 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
     return () => { active = false }
   }, [showMembers, packageName, manager, status?.currentSource, status?.currentVersion])
 
-  const memberNames = status?.isAggregate ? new Set(status.members.map(m => m.name)) : undefined
-  const faults = diagSnap && diagTarget
-    ? diagSnap.records.filter(r =>
-        diagTarget.memberName !== undefined
-          ? r.packageName === diagTarget.memberName
-          : r.packageName === diagTarget.packageName || (r.packageName !== undefined && memberNames?.has(r.packageName)),
-      )
+  const faults = diagnostics && diagTarget
+    ? diagnostics.forTarget(diagTarget)
     : []
 
   const member = target?.kind === 'row' && status !== undefined ? matchMember(status.members, target.moduleName) : undefined
@@ -643,7 +640,7 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
           inline
           records={faults}
           t={t}
-          onClear={diagnostics ? () => diagnostics.clearRecords() : undefined}
+          onClear={diagnostics && diagTarget ? () => diagnostics.acknowledgeTarget(diagTarget) : undefined}
         />
       )}
       {hasSourceBody && target !== undefined && (

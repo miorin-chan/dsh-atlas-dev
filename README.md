@@ -17,9 +17,10 @@ and use **npm / Local** in this panel or at the top of any manageable plugin det
 For local aggregate bundles, use the member list or the top of a sub-plugin detail page
 to switch individual sub-plugins between local checkouts and bundled npm dependencies
 via managed overlays under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
-It also observes host slot crashes, silent slot retirements, client module load errors,
-and attributed long animation frames: completely invisible while healthy, showing a bottom-right amber alert pill
-on hard faults and listing the affected slot and top stack frame in this panel and plugin detail pages.
+It also observes host slot crashes, silent slot retirements, client module load or activation failures,
+and single-plugin attributed long animation frames: completely invisible while healthy,
+showing a bottom-right amber alert pill on hard faults and listing the affected slot
+and top stack frame in this panel and plugin detail pages.
 Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls and diagnostics cleanly.
 
 ## Screenshots
