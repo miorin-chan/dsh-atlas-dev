@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-atlas-dev",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Switch installed bundles and aggregate sub-plugins between npm and local workspace checkouts.",
   "type": "module",
@@ -90,5 +89,17 @@
     "react": "18.3.1",
     "react-test-renderer": "18.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-atlas-dev.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-atlas-dev#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-atlas-dev/issues"
   }
 }

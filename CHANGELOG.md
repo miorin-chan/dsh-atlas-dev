@@ -1,9 +1,12 @@
 # 版本日志
 
-## 未发布
+## 0.1.0 · 2026-12-08
 
 - 从 `@miorin/dsh-atlas-atlas` 拆分为独立的开发者插件 `@miorin/dsh-atlas-dev`。
 - 支持切换 `@miorin/dsh-atlas-atlas`、聚合插件包及独立插件包在 npm 与本地工作区源码仓库之间的来源。
+- 切回 npm（`local → npm`）时按当前运行的 DSH 版本自动解析兼容的 `dsh-<版本线>` dist-tag 或 `engines.dsh` 目标版本
+  （遵循宿主配置的注册表列表），无匹配时回退至默认 `latest`。
+- 宿主路由统一依赖 `connection.fetch` 已鉴权的 owner 准入机制，兼容 DSH `0.2.3+` Cordis 4.2 运行时。
 - 支持上级聚合包处于本地模式时对单个子插件在本地检出与随包 npm 依赖间分别切换，
   并通过 `<profileDir>/dsh-atlas-local-dev/overlays/` 组装混合或全本地 overlay。
 - 在所有可管理的插件包及可匹配的聚合成员详情页顶部提供原生 npm / 本地切换控件。

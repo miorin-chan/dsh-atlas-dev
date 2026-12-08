@@ -7,6 +7,7 @@ import { apply as applyHost } from '../index.js'
 import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
 import { ATLAS_MANAGER_PACKAGE, LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
+import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion } from '../lib/registry-target.js'
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
   patch?: string
@@ -583,4 +584,125 @@ test('host route registers on connection.fetch without calling connection.admit'
   const json = await res.json() as { ok: boolean; value: { bundles: unknown[] } }
   assert.equal(json.ok, true)
   assert.deepEqual(json.value.bundles, [])
+})
+
+test('local -> npm resolves DSH release-train compatible versions and rejects deprecated or untagged entries', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-train-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const profileDir = join(root, 'profiles', 'demo')
+  const workspaceDir = join(root, 'workspace')
+  mkdirSync(profileDir, { recursive: true })
+  const installAnchor023 = join(root, 'dsh-023', 'package.json')
+  mkdirSync(join(root, 'dsh-023'), { recursive: true })
+  writeFileSync(installAnchor023, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-alpha.4' }))
+  assert.equal(await readDshRuntimeVersion(installAnchor023), '0.2.3-alpha.4')
+  assert.equal(await readDshRuntimeVersion(join(root, 'missing.json')), undefined)
+
+  const packument = {
+    'dist-tags': {
+      latest: '0.2.1',
+      'dsh-0.2.3': '0.2.2',
+      'dsh-0.2.9': '0.2.9',
+    },
+    versions: {
+      '0.1.0': { engines: { dsh: '>=0.2.2-rc.5' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+      '0.2.1': { engines: { dsh: '>=0.2.2-rc.5 <0.2.3-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+      '0.2.2': { engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+      '0.2.9': { deprecated: 'broken', engines: { dsh: '>=0.2.3-alpha.4' }, dsh: { bundle: { patch: './cordis.patch.yml' } } },
+    },
+  }
+
+  // Valid Priority 1 (`dsh-0.2.3`) and Priority 2 (`latest` for 0.2.2) matches.
+  assert.equal(resolveTargetVersion(packument, '0.2.3-alpha.4'), '0.2.2')
+  assert.equal(resolveTargetVersion(packument, '0.2.2-rc.5'), '0.2.1')
+  // Rejects deprecated tag head and never falls back to untagged historical 0.1.0.
+  assert.equal(resolveTargetVersion(packument, '0.2.9'), undefined)
+  assert.equal(resolveTargetVersion(packument, '0.2.4-alpha.1'), undefined)
+
+  // Third-party package without dsh-* tags or engines.dsh and offline fetch fall back to bare packageName.
+  const customRegistry = 'https://mirror.example.test/'
+  const genericFallback = await resolveRegistryInstallSpec({
+    packageName: '@third-party/plain',
+    dshVersion: '0.2.3-alpha.4',
+    registries: [customRegistry],
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return { 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': { dsh: { bundle: { patch: './cordis.patch.yml' } } } } }
+      },
+    })) as unknown as typeof fetch,
+  })
+  assert.deepEqual(genericFallback, { spec: '@third-party/plain', registry: customRegistry })
+
+  const offlineFallback = await resolveRegistryInstallSpec({
+    packageName: '@miorin/dsh-atlas-demo',
+    dshVersion: '0.2.3-alpha.4',
+    registries: [customRegistry],
+    fetchImpl: (async () => { throw new Error('offline') }) as unknown as typeof fetch,
+  })
+  assert.deepEqual(offlineFallback, { spec: '@miorin/dsh-atlas-demo', registry: customRegistry })
+
+  // Full LocalDevService local -> npm switch on DSH 0.2.3-alpha.4 installs @0.2.2 from configured registry.
+  const reg021 = join(root, 'reg', 'demo@0.2.1')
+  const reg022 = join(root, 'reg', 'demo@0.2.2')
+  const localDemo = join(workspaceDir, 'dsh-atlas-demo')
+  createBundleDir(reg021, '@miorin/dsh-atlas-demo', '0.2.1')
+  createBundleDir(reg022, '@miorin/dsh-atlas-demo', '0.2.2')
+  createBundleDir(localDemo, '@miorin/dsh-atlas-demo', '0.2.99')
+
+  const registryPackages = new Map([
+    ['@miorin/dsh-atlas-demo', reg021],
+    ['@miorin/dsh-atlas-demo@0.2.1', reg021],
+    ['@miorin/dsh-atlas-demo@0.2.2', reg022],
+  ])
+  const { manager: baseManager } = createMemoryManager(profileDir, registryPackages)
+  const installCalls: Array<{ spec: string; registry?: string }> = []
+  const manager: PluginManagerLike = {
+    ...baseManager,
+    async registries() {
+      return { registry: customRegistry, fallbackRegistries: [], resolved: null }
+    },
+    async installBundle(spec, options) {
+      installCalls.push({ spec, registry: options.registry })
+      return baseManager.installBundle(spec, options)
+    },
+  }
+
+  await manager.installBundle(`link:${localDemo}`, { enabled: true })
+  const service023 = new LocalDevService({
+    manager,
+    profileDir,
+    installAnchor: installAnchor023,
+    getWorkspaceDir: () => workspaceDir,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      async json() { return packument },
+    })) as unknown as typeof fetch,
+  })
+  const switched023 = await service023.switchSource('@miorin/dsh-atlas-demo', 'npm')
+  assert.equal(switched023.mode, 'npm')
+  assert.equal(switched023.currentVersion, '0.2.2')
+  assert.equal(switched023.enabled, true)
+  assert.deepEqual(installCalls.at(-1), { spec: '@miorin/dsh-atlas-demo@0.2.2', registry: customRegistry })
+
+  // On DSH 0.2.2-rc.5, local -> npm installs @0.2.1 instead.
+  await service023.switchSource('@miorin/dsh-atlas-demo', 'local')
+  const service022 = new LocalDevService({
+    manager,
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    getWorkspaceDir: () => workspaceDir,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      async json() { return packument },
+    })) as unknown as typeof fetch,
+  })
+  const switched022 = await service022.switchSource('@miorin/dsh-atlas-demo', 'npm')
+  assert.equal(switched022.mode, 'npm')
+  assert.equal(switched022.currentVersion, '0.2.1')
+  assert.deepEqual(installCalls.at(-1), { spec: '@miorin/dsh-atlas-demo@0.2.1', registry: customRegistry })
 })

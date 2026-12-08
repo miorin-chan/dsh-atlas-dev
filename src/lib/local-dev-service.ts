@@ -31,18 +31,28 @@ import {
   verifyOverlay,
   type BuiltOverlay,
 } from './overlay-builder.js'
+import {
+  readDshRuntimeVersion,
+  resolveRegistryInstallSpec,
+  resolveRegistryList,
+  type RegistryConfigLike,
+} from './registry-target.js'
 
 export interface PluginManagerLike {
   listBundles(): Promise<BundleInfo[]>
   inspect(spec: string, options?: Record<string, unknown>): Promise<PluginSpecInspection>
   installBundle(spec: string, options: InstallBundleOptions): Promise<ChangeResult>
   removeBundle(name: string): Promise<ChangeResult>
+  registries?(): Promise<RegistryConfigLike>
 }
 
 export interface LocalDevServiceOptions {
   readonly manager: PluginManagerLike
   readonly profileDir: string
   readonly getWorkspaceDir: () => string
+  readonly installAnchor?: string
+  readonly dshVersion?: string
+  readonly fetchImpl?: typeof fetch
 }
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -309,12 +319,25 @@ export class LocalDevService {
       const previousEnabled = bundle.enabled
 
       try {
+        const [dshVersion, rawRegistries] = await Promise.all([
+          this.options.dshVersion !== undefined
+            ? Promise.resolve(this.options.dshVersion)
+            : readDshRuntimeVersion(this.options.installAnchor),
+          this.options.manager.registries?.().catch(() => undefined),
+        ])
+        const registryTarget = await resolveRegistryInstallSpec({
+          packageName,
+          ...(dshVersion !== undefined ? { dshVersion } : {}),
+          registries: resolveRegistryList(rawRegistries),
+          ...(this.options.fetchImpl !== undefined ? { fetchImpl: this.options.fetchImpl } : {}),
+        })
         const restart = await this.replaceBundle({
           packageName,
-          targetSpec: packageName,
+          targetSpec: registryTarget.spec,
           targetVersion: undefined,
           enabled: previousEnabled,
           isRegistry: true,
+          registry: registryTarget.registry,
         })
         return await this.inspectBundle(packageName, restart || wasManaged)
       } catch (error) {
@@ -491,6 +514,7 @@ export class LocalDevService {
     readonly targetVersion: string | undefined
     readonly enabled: boolean
     readonly isRegistry: boolean
+    readonly registry?: string
   }): Promise<boolean> {
     const { packageName, targetSpec, targetVersion, enabled, isRegistry } = params
     let restart = false
@@ -502,8 +526,8 @@ export class LocalDevService {
     }
 
     const installed = isRegistry
-      ? await this.options.manager.installBundle(packageName, {
-        registry: NPM_REGISTRY,
+      ? await this.options.manager.installBundle(targetSpec, {
+        registry: params.registry ?? NPM_REGISTRY,
         saveExact: true,
         enabled,
       })
@@ -532,8 +556,10 @@ export class LocalDevService {
     try {
       const now = (await this.options.manager.listBundles()).find(b => b.name === packageName && b.installed)
       if (now) return
+      const rawRegistries = await this.options.manager.registries?.().catch(() => undefined)
+      const registry = resolveRegistryList(rawRegistries)[0] ?? NPM_REGISTRY
       await this.options.manager.installBundle(previousSpec, {
-        registry: NPM_REGISTRY,
+        registry,
         saveExact: true,
         enabled,
       })

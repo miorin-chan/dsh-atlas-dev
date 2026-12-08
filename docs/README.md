@@ -27,7 +27,8 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   将单个成员切到 `local` 会合成混合 overlay（本地成员链向 `<localWorkspaceDir>/<member>`，
   其余 `npm` 成员链向 `<localWorkspaceDir>/<basename>/node_modules` 中的随包依赖）；
   当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
-- **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装并从 npm 公共 registry 安装最新发行版（保留原 `enabled` 状态；
+- **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装，按当前运行的 DSH 版本优先解析兼容的 `dsh-<版本线>` dist-tag
+  或 `engines.dsh` 目标版本（遵循宿主配置的注册表列表，无匹配时回退至默认 `latest`）并重新安装（保留原 `enabled` 状态；
   不需要先配置 `localWorkspaceDir`），成功后保留当前进程用到的旧 overlay 直至再次切换回本地或 DSH 重启时清理；
   失败时尽最大努力恢复原安装并保留原 overlay。
 - **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，

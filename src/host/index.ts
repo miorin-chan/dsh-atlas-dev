@@ -7,11 +7,12 @@ import Schema from '@deepseek-ai/schemastery'
 import { LocalDevService } from '../lib/local-dev-service.js'
 import { LOCAL_DEV_ROUTE, LocalDevError, parseLocalDevRequest } from '../lib/local-dev-types.js'
 
-// @deepseek-ai/dsh-app-boot@0.2.2-rc.5 exposes ctx.profileContext.dir on Host profiles.
+// @deepseek-ai/dsh-app-boot@0.2.2-rc.5 exposes ctx.profileContext.dir and installAnchor on Host profiles.
 declare module '@deepseek-ai/cordis' {
   interface Context {
     profileContext: {
       readonly dir: string
+      readonly installAnchor?: string
     }
   }
 }
@@ -36,6 +37,7 @@ export function apply(ctx: Context, config: Configuration): void {
     const service = new LocalDevService({
       manager: scope.pluginManager,
       profileDir: scope.profileContext.dir,
+      ...(scope.profileContext.installAnchor !== undefined ? { installAnchor: scope.profileContext.installAnchor } : {}),
       getWorkspaceDir: () => config.localWorkspaceDir.get(),
     })
 
