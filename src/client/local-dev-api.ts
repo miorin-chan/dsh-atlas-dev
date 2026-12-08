@@ -17,6 +17,19 @@ function resolveFetch(): TransportFetch {
   throw new Error('Fetch transport unavailable')
 }
 
+async function parseResponseJson(response: Response): Promise<unknown> {
+  if (typeof response.text === 'function') {
+    const rawText = await response.text()
+    if (rawText.trim() === '') return undefined
+    try {
+      return JSON.parse(rawText)
+    } catch {
+      return undefined
+    }
+  }
+  return await response.json()
+}
+
 export async function requestLocalDev<T>(
   request: LocalDevRequest,
   signal?: AbortSignal,
@@ -29,7 +42,7 @@ export async function requestLocalDev<T>(
       body: JSON.stringify(request),
       ...(signal !== undefined ? { signal } : {}),
     })
-    const payload = (await response.json()) as LocalDevResponse<T>
+    const payload = (await parseResponseJson(response)) as LocalDevResponse<T> | undefined
     if (payload && typeof payload === 'object' && 'ok' in payload) {
       return payload
     }

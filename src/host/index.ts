@@ -44,10 +44,6 @@ export function apply(ctx: Context, config: Configuration): void {
       methods: ['POST'],
       requestBody: 'buffered',
       async fetch(request) {
-        const admitted = scope.connection.admit(request)
-        if ('rejection' in admitted || admitted.peer !== scope.connection.browserPeer) {
-          return reply({ ok: false, error: 'forbidden' }, 'rejection' in admitted ? admitted.rejection : 403)
-        }
         if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
           return reply({ ok: false, error: 'invalid-request' }, 415)
         }

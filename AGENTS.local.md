@@ -58,7 +58,7 @@ without circular self-replacement.
 ## Implementation
 
 - Keep DSH source and installed files intact; use supported plugin manager APIs (`pluginManager.listBundles`,
-  `inspect`, `installBundle`, `removeBundle`) and browser-peer admitted HTTP routes.
+  `inspect`, `installBundle`, `removeBundle`) and owner-admitted `connection.fetch` HTTP routes.
 - Never write synthetic overlays into the user's source checkout;
   synthesize overlays only inside `<profileDir>/dsh-atlas-local-dev/overlays/`.
 - Always pass `PREK_HOME="${TMPDIR:?}/prek-dsh"` when committing inside the sandbox.

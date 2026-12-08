@@ -3,9 +3,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { apply as applyHost } from '../index.js'
 import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
-import { ATLAS_MANAGER_PACKAGE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
+import { ATLAS_MANAGER_PACKAGE, LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
   patch?: string
@@ -536,4 +537,50 @@ test('restores previous bundle and cleans failed overlays on switch failure', as
   assert.equal(existsSync(activeOverlay), true)
   assert.equal(installed.get('@miorin/dsh-atlas-demo')?.source, `link:${activeOverlay}`)
   assert.equal(installed.get('@miorin/dsh-atlas-demo')?.enabled, true)
+})
+
+test('host route registers on connection.fetch without calling connection.admit', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-atlas-dev-host-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const routes = new Map<string, { methods: readonly string[]; requestBody: string; fetch: (req: Request) => Promise<Response> }>()
+
+  applyHost({
+    inject(deps: string[], callback: (scope: Record<string, unknown>) => void) {
+      if (!deps.includes('connection')) return
+      callback({
+        profileContext: { dir: root },
+        pluginManager: {
+          async listBundles() { return [] },
+          async inspect() { throw new Error('unused') },
+          async installBundle() { throw new Error('unused') },
+          async removeBundle() { throw new Error('unused') },
+        },
+        connection: {
+          admit() {
+            throw new Error('must not call connection.admit inside connection.fetch.register')
+          },
+          fetch: {
+            register(entry: { path: string; methods: readonly string[]; requestBody: string; fetch: (req: Request) => Promise<Response> }) {
+              routes.set(entry.path, entry)
+              return () => routes.delete(entry.path)
+            },
+          },
+        },
+        effect(fn: () => () => void) { fn() },
+      })
+    },
+  } as never, { localWorkspaceDir: { get: () => '' } } as never)
+
+  const route = routes.get(LOCAL_DEV_ROUTE)!
+  assert.deepEqual(route.methods, ['POST'])
+  assert.equal(route.requestBody, 'buffered')
+  const res = await route.fetch(new Request(`http://127.0.0.1${LOCAL_DEV_ROUTE}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'overview' }),
+  }))
+  assert.equal(res.status, 200)
+  const json = await res.json() as { ok: boolean; value: { bundles: unknown[] } }
+  assert.equal(json.ok, true)
+  assert.deepEqual(json.value.bundles, [])
 })
