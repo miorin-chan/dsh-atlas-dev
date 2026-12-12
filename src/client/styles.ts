@@ -26,6 +26,14 @@ export const ACTION_CSS = `
   gap: 8px;
   flex: none;
 }
+.dsh-atlas-dev-promote.dsh-atlas-dev-promote {
+  height: 28px;
+  white-space: nowrap;
+}
+.dsh-atlas-dev-promote:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 `
 
 const SHARED_DETAIL_AND_PANEL_CSS = `
@@ -133,6 +141,9 @@ const SHARED_DETAIL_AND_PANEL_CSS = `
 }
 .dsh-atlas-dev-status[data-error] {
   color: var(--dsw-alias-state-error-primary);
+}
+.dsh-atlas-dev-status[data-stale] {
+  color: var(--dsw-alias-state-warning-primary);
 }
 .dsh-atlas-dev-member-hint {
   margin-top: 6px;
@@ -348,6 +359,11 @@ const PANEL_BASE_CSS = `
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--dsw-alias-label-primary);
+}
+.dsh-atlas-dev-rebuild-all.dsh-atlas-dev-rebuild-all {
+  margin-left: auto;
+  height: 28px;
+  white-space: nowrap;
 }
 .dsh-atlas-dev-expand-all {
   display: inline-grid;

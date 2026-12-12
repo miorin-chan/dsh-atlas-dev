@@ -24,6 +24,7 @@ export interface RegistryConfigLike {
 export interface RegistryInstallTarget {
   readonly spec: string
   readonly registry: string
+  readonly incompatibleWithRuntime?: boolean
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -237,6 +238,7 @@ export async function resolveRegistryInstallSpec(options: {
     return { spec: options.packageName, registry: defaultRegistry }
   }
 
+  let sawPackument = false
   for (const registry of registries) {
     const url = `${registry}${encodeURIComponent(options.packageName)}`
     try {
@@ -250,14 +252,29 @@ export async function resolveRegistryInstallSpec(options: {
       })
       if (!response.ok) continue
       const packument = await response.json()
+      const doc = asRecord(packument)
+      const versions = asRecord(doc?.versions)
+      if (versions === undefined) continue
+      sawPackument = true
       const resolved = resolveTargetVersion(packument, options.dshVersion)
       if (resolved !== undefined) {
         return { spec: `${options.packageName}@${resolved}`, registry }
+      }
+      const latest = asRecord(doc?.['dist-tags'])?.latest
+      if (
+        typeof latest === 'string'
+        && Object.prototype.hasOwnProperty.call(versions, latest)
+        && isUsableVersionEntry(latest, versions[latest], options.dshVersion)
+      ) {
+        return { spec: options.packageName, registry }
       }
     } catch {
       // Try next configured registry or fall back to bare packageName.
     }
   }
 
+  if (sawPackument) {
+    return { spec: options.packageName, registry: defaultRegistry, incompatibleWithRuntime: true }
+  }
   return { spec: options.packageName, registry: defaultRegistry }
 }

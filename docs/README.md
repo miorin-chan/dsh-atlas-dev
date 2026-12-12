@@ -18,19 +18,26 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
 
 - **无状态单一事实源**：直接读取 DSH 的 `BundleInfo.source`（`link:` 判定为 `local`，
   registry 判定为 `npm`）及已安装聚合包 `node_modules/<member>` 软链真实路径判定当前状态，不在磁盘写入 `state.json`。
-- **切换到本地（`mode: 'local'`）**：
+- **切换到本地（`mode: 'local'`）与陈旧 overlay 重建**：
   - 独立插件包直接链接 `link:<localWorkspaceDir>/<basename>`；
   - 聚合包在全部成员均已本地检出时，在 `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/<safePkg>/overlay-*` 合成
     全本地 overlay（置于 `profiles/` 目录外以便 DSH 运行时重定位热更新目录）；若部分成员仅存在于聚合包自带依赖中，
     也可先直接链接 `link:<localWorkspaceDir>/<basename>`，随后再用 **全部切到本地** 升级为全本地 overlay。
+  - 当托管 overlay 处于本地模式时，`isOverlayStale` 比对已安装 overlay 与工作区检出的顶层清单（`version`、
+    `engines`、`peerDependencies`、`exports`、`dsh.aggregate`、`dsh.client`、`dsh.bundle.platforms`）、
+    构建入口文件字节（`index.js` / `client.js`）以及宿主 `BundleInfo.error`。
+    任一项漂移或报错即标记 `overlayStale: true` 并开放 `canSwitchToLocal`，
+    在总览页（含顶部「重建陈旧快照」批量按钮）与详情页顶部/分区支持原地重建并回收旧目录。
 - **上级本地门控的逐成员切换（`switch-member`）**：仅当聚合包本身处于 `local` 模式时开放；
   将单个成员切到 `local` 会合成混合 overlay（本地成员链向 `<localWorkspaceDir>/<member>`，
   其余 `npm` 成员链向 `<localWorkspaceDir>/<basename>/node_modules` 中的随包依赖）；
   当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
-- **切回 npm（`mode: 'npm'`）**：移除本地或 overlay 安装，按当前运行的 DSH 版本优先解析兼容的 `dsh-<版本线>` dist-tag
-  或 `engines.dsh` 目标版本（遵循宿主配置的注册表列表，无匹配时回退至默认 `latest`）并重新安装（保留原 `enabled` 状态；
-  不需要先配置 `localWorkspaceDir`），成功后保留当前进程用到的旧 overlay 直至再次切换回本地或 DSH 重启时清理；
-  失败时尽最大努力恢复原安装并保留原 overlay。
+- **切回 npm（`mode: 'npm'`）**：先按当前运行的 DSH 版本查询宿主配置的注册表列表，
+  优先解析兼容的 `dsh-<版本线>` dist-tag 或声明匹配 `engines.dsh` 的活跃 tag；
+  若已成功读到注册表 packument 且确认不存在兼容当前 DSH 版本的发布包，则在卸载本地包之前直接拒绝切换以保住原安装。
+  有可用目标（或离线回退至包名）时再执行移除与重装（保留原 `enabled` 状态；不需要先配置 `localWorkspaceDir`），
+  成功后保留当前进程用到的旧 overlay 直至再次切换回本地或 DSH 重启时清理；失败时尽最大努力恢复原安装，
+  若旧 overlay 本身已被当前 DSH 拒绝则在工作区可用时重建兼容 overlay 兜底。
 - **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，
   覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，不按插件系列筛选。
   父包处于 npm 模式时，成员只显示来源并提示先切换父包。

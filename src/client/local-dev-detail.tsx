@@ -570,6 +570,20 @@ export function LocalDevDetailAction({ subject, store, t, canSwitch }: LocalDevA
     <div className="dsh-atlas-dev-control" data-atlas-dev-detail-source={member?.name ?? status.packageName}>
       <style>{ACTION_CSS}</style>
       {working && <StateDot state="ongoing" size={14} />}
+      {target.kind === 'bundle' && status.mode === 'local' && status.overlayStale && status.canSwitchToLocal && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="dsh-atlas-dev-promote"
+          data-atlas-dev-detail-rebuild={status.packageName}
+          disabled={working || !canSwitch}
+          onClick={() => {
+            void store.switchSource({ action: 'switch', packageName: target.packageName, mode: 'local' })
+          }}
+        >
+          {t('rebuildLocalOverlay')}
+        </Button>
+      )}
       <SourceSegmentedControl
         id={id}
         value={source.mode}
@@ -624,11 +638,12 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
   const working = manageableVisible && workingMember !== undefined
   const error = manageableVisible ? (switchError ?? inspectError) : undefined
   const missingCheckout = manageableVisible && target.kind === 'bundle' && status?.mode === 'npm' && !status.localCheckoutAvailable
+  const staleOverlay = manageableVisible && target.kind === 'bundle' && Boolean(status?.overlayStale)
   const promote = manageableVisible && target.kind === 'bundle' && status?.mode === 'local' && status.canSwitchToLocal
   const parentNpm = manageableVisible && member !== undefined && status?.mode === 'npm'
   const missingMember = manageableVisible && member !== undefined && !member.available && !parentNpm
   const hasSourceBody = Boolean(
-    (manageableVisible && showMembers) || promote || parentNpm || missingMember || missingCheckout || working || restartRequired || error,
+    (manageableVisible && showMembers) || promote || staleOverlay || parentNpm || missingMember || missingCheckout || working || restartRequired || error,
   )
   if (!hasSourceBody && faults.length === 0) return null
 
@@ -656,10 +671,11 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
                 disabled={working || !canSwitch}
                 onClick={() => { void store.switchSource({ action: 'switch', packageName: target.packageName, mode: 'local' }) }}
               >
-                {t('switchAllToLocal')}
+                {t(status?.overlayStale && !status.members.some(m => m.mode !== 'local') ? 'rebuildLocalOverlay' : 'switchAllToLocal')}
               </Button>
             )}
           </div>
+          {staleOverlay && <p className="dsh-atlas-dev-status" data-stale="">{t('overlayStaleHint')}</p>}
           {missingCheckout && <p className="dsh-atlas-dev-status" title={status.localCheckoutIssue}>{t('localCheckoutUnavailable')}</p>}
           {parentNpm && <p className="dsh-atlas-dev-status">{t('parentNpmHint')}</p>}
           {missingMember && <p className="dsh-atlas-dev-status" title={member.issue}>{t('memberUnavailable')}</p>}

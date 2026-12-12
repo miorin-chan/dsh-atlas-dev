@@ -12,6 +12,7 @@ import {
   gcOverlays,
   gcUnreferencedOverlays,
   isManagedOverlayDir,
+  isOverlayStale,
 } from '../lib/overlay-builder.js'
 
 function writePlugin(dir: string, name: string, patchYaml: string, extraDeps: Record<string, string> = {}) {
@@ -315,5 +316,73 @@ test('builds selective partial-local overlay keeping non-local members linked fr
       localMembers: new Set(),
     }),
     (err: unknown) => err instanceof LocalDevError && err.code === 'overlay-failed',
+  )
+})
+
+test('detects stale local overlays on engines, version, entrypoint bytes, or host bundle errors', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-overlay-stale-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const profileDir = join(root, 'profile')
+  const workspaceDir = join(root, 'workspace')
+  const baseDir = join(workspaceDir, 'dsh-atlas-demo')
+  mkdirSync(profileDir, { recursive: true })
+  writePlugin(join(workspaceDir, 'member-a'), '@miorin/member-a', '- insert:\n    - id: member-a\n      name: "@miorin/member-a"\n')
+
+  const writeBase = (opts: { version?: string; enginesDsh?: string; clientBody?: string } = {}) => {
+    mkdirSync(baseDir, { recursive: true })
+    writeFileSync(join(baseDir, 'index.js'), 'export const name = "@miorin/dsh-atlas-demo"; export function apply() {}\n')
+    writeFileSync(join(baseDir, 'client.js'), opts.clientBody ?? 'window.__ModuleLoader__.load({ id: "@miorin/dsh-atlas-demo", factory: () => ({ v: 1 }) });\n')
+    writeFileSync(join(baseDir, 'cordis.patch.yml'), '- insert:\n    - id: dsh-atlas-demo\n      name: "@miorin/dsh-atlas-demo"\n')
+    writeFileSync(join(baseDir, 'package.json'), `${JSON.stringify({
+      name: '@miorin/dsh-atlas-demo',
+      version: opts.version ?? '0.1.2',
+      type: 'module',
+      engines: { dsh: opts.enginesDsh ?? '>=0.2.3-alpha.4 <0.2.4-0' },
+      exports: { '.': './index.js', './client': './client.js' },
+      dependencies: { '@miorin/member-a': '0.1.0' },
+      dsh: {
+        bundle: { patch: './cordis.patch.yml' },
+        client: { platform: 'web', immediately: true },
+        aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
+      },
+    }, null, 2)}\n`)
+  }
+
+  writeBase()
+  const base023 = await readCheckedBundle(baseDir, '@miorin/dsh-atlas-demo')
+  const built = await buildLocalOverlay({ profileDir, baseBundle: base023, workspaceDir })
+  const checkedOverlay = await readCheckedBundle(built.overlayDir, '@miorin/dsh-atlas-demo')
+
+  assert.equal(await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: base023 }), false)
+  assert.equal(await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: base023, hasBundleError: true }), true)
+  assert.equal(await isOverlayStale({ checkedInstalled: undefined, checkedLocal: base023 }), true)
+
+  // Updating engines.dsh in workspace checkout marks overlay stale.
+  writeBase({ enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0' })
+  assert.equal(
+    await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: await readCheckedBundle(baseDir, '@miorin/dsh-atlas-demo') }),
+    true,
+  )
+
+  // Restoring engines.dsh but bumping version marks overlay stale.
+  writeBase({ version: '0.1.3' })
+  assert.equal(
+    await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: await readCheckedBundle(baseDir, '@miorin/dsh-atlas-demo') }),
+    true,
+  )
+
+  // Restoring manifest but changing built client.js bytes marks overlay stale.
+  writeBase({ clientBody: 'window.__ModuleLoader__.load({ id: "@miorin/dsh-atlas-demo", factory: () => ({ v: 2 }) });\n' })
+  assert.equal(
+    await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: await readCheckedBundle(baseDir, '@miorin/dsh-atlas-demo') }),
+    true,
+  )
+
+  // Restoring exact match clears staleness.
+  writeBase()
+  assert.equal(
+    await isOverlayStale({ checkedInstalled: checkedOverlay, checkedLocal: await readCheckedBundle(baseDir, '@miorin/dsh-atlas-demo') }),
+    false,
   )
 })

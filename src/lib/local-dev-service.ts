@@ -28,6 +28,7 @@ import {
   gcOverlays,
   gcUnreferencedOverlays,
   isManagedOverlayDir,
+  isOverlayStale,
   verifyOverlay,
   type BuiltOverlay,
 } from './overlay-builder.js'
@@ -274,7 +275,15 @@ export class LocalDevService {
           const hasActiveOverlay = localPath !== undefined
             && await isManagedOverlayDir(this.options.profileDir, packageName, localPath)
           if (currentLocalMembers.size === checkout.aggregate.plugins.length && hasActiveOverlay) {
-            return await this.inspectBundle(packageName)
+            const checkedInstalled = await readCheckedBundle(installedRoot, packageName).catch(() => undefined)
+            const stale = await isOverlayStale({
+              checkedInstalled,
+              checkedLocal: checkout,
+              hasBundleError: bundle.error !== undefined,
+            })
+            if (!stale) {
+              return await this.inspectBundle(packageName)
+            }
           }
         }
 
@@ -318,19 +327,40 @@ export class LocalDevService {
       const previousVersion = bundle.version
       const previousEnabled = bundle.enabled
 
+      const [dshVersion, rawRegistries] = await Promise.all([
+        this.options.dshVersion !== undefined
+          ? Promise.resolve(this.options.dshVersion)
+          : readDshRuntimeVersion(this.options.installAnchor),
+        this.options.manager.registries?.().catch(() => undefined),
+      ])
+      const registryTarget = await resolveRegistryInstallSpec({
+        packageName,
+        ...(dshVersion !== undefined ? { dshVersion } : {}),
+        registries: resolveRegistryList(rawRegistries),
+        ...(this.options.fetchImpl !== undefined ? { fetchImpl: this.options.fetchImpl } : {}),
+      })
+      if (registryTarget.incompatibleWithRuntime) {
+        throw new LocalDevError(
+          'switch-failed',
+          `No published version of ${packageName} is compatible with DSH ${dshVersion ?? 'current'}`,
+        )
+      }
+
+      let previousLocalMembers: Set<string> | undefined
+      if (wasManaged) {
+        try {
+          const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
+          const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
+          if (checkout.aggregate) {
+            const installedRoot = resolveBundleRootFromInfo(this.options.profileDir, bundle)
+            previousLocalMembers = await readInstalledLocalMembers(installedRoot, checkout.aggregate.plugins, workspaceDir)
+          }
+        } catch {
+          // Best-effort capture for stale-overlay restore fallback.
+        }
+      }
+
       try {
-        const [dshVersion, rawRegistries] = await Promise.all([
-          this.options.dshVersion !== undefined
-            ? Promise.resolve(this.options.dshVersion)
-            : readDshRuntimeVersion(this.options.installAnchor),
-          this.options.manager.registries?.().catch(() => undefined),
-        ])
-        const registryTarget = await resolveRegistryInstallSpec({
-          packageName,
-          ...(dshVersion !== undefined ? { dshVersion } : {}),
-          registries: resolveRegistryList(rawRegistries),
-          ...(this.options.fetchImpl !== undefined ? { fetchImpl: this.options.fetchImpl } : {}),
-        })
         const restart = await this.replaceBundle({
           packageName,
           targetSpec: registryTarget.spec,
@@ -341,7 +371,10 @@ export class LocalDevService {
         })
         return await this.inspectBundle(packageName, restart || wasManaged)
       } catch (error) {
-        await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled)
+        await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled, {
+          wasManaged,
+          ...(previousLocalMembers !== undefined ? { localMembers: previousLocalMembers } : {}),
+        })
         throw error instanceof LocalDevError
           ? error
           : new LocalDevError('switch-failed', error instanceof Error ? error.message : String(error))
@@ -573,15 +606,39 @@ export class LocalDevService {
     previousSpec: string,
     previousVersion: string | undefined,
     enabled: boolean,
+    fallback?: { readonly wasManaged: boolean; readonly localMembers?: ReadonlySet<string> },
   ): Promise<void> {
     try {
       const now = (await this.options.manager.listBundles()).find(b => b.name === packageName && b.installed)
       if (now) return
-      await this.options.manager.installBundle(previousSpec, {
+      const restored = await this.options.manager.installBundle(previousSpec, {
         enabled,
         saveExact: true,
         ...(previousVersion !== undefined ? { expected: { name: packageName, version: previousVersion } } : {}),
       })
+      if (isAccepted(restored) || !fallback?.wasManaged) return
+      const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
+      const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
+      if (!checkout.aggregate) return
+      const localMembers = fallback.localMembers && fallback.localMembers.size > 0
+        ? fallback.localMembers
+        : undefined
+      const rebuilt = await buildLocalOverlay({
+        profileDir: this.options.profileDir,
+        baseBundle: checkout,
+        workspaceDir,
+        ...(localMembers !== undefined ? { localMembers } : {}),
+      })
+      const installed = await this.options.manager.installBundle(`link:${rebuilt.overlayDir}`, {
+        enabled,
+        saveExact: true,
+        expected: { name: packageName, version: rebuilt.version },
+      })
+      if (isAccepted(installed)) {
+        await gcOverlays(this.options.profileDir, packageName, rebuilt.overlayDir).catch(() => {})
+      } else {
+        await rm(rebuilt.overlayDir, { recursive: true, force: true }).catch(() => {})
+      }
     } catch {
       // Best-effort restore; original failure takes precedence.
     }
@@ -700,14 +757,6 @@ export class LocalDevService {
       }
     })
 
-    const membersReady = isAggregate && members.length > 0 && members.every(member => member.available)
-    const localIsAggregate = checkedLocal?.aggregate !== undefined
-    const hasNonLocalMembers = isAggregate && members.some(member => member.mode !== 'local')
-    const canSwitchToLocal = manageable
-      && localCheckoutAvailable
-      && (mode === 'npm' || (localIsAggregate && membersReady && hasNonLocalMembers))
-    const canSwitchToNpm = manageable && mode === 'local'
-
     let activeOverlayDir: string | undefined
     const localPath = localPathOf(bundle?.source)
     if (mode === 'local' && localPath !== undefined) {
@@ -715,6 +764,27 @@ export class LocalDevService {
         activeOverlayDir = localPath
       }
     }
+
+    let overlayStale = false
+    if (mode === 'local' && activeOverlayDir !== undefined) {
+      if (checkedLocal !== undefined) {
+        overlayStale = await isOverlayStale({
+          checkedInstalled,
+          checkedLocal,
+          hasBundleError: bundle?.error !== undefined,
+        })
+      } else {
+        overlayStale = bundle?.error !== undefined || checkedInstalled === undefined
+      }
+    }
+
+    const membersReady = isAggregate && members.length > 0 && members.every(member => member.available)
+    const localIsAggregate = checkedLocal?.aggregate !== undefined
+    const hasNonLocalMembers = isAggregate && members.some(member => member.mode !== 'local')
+    const canSwitchToLocal = manageable
+      && localCheckoutAvailable
+      && (mode === 'npm' || (localIsAggregate && membersReady && (hasNonLocalMembers || overlayStale)))
+    const canSwitchToNpm = manageable && mode === 'local'
 
     return {
       packageName,
@@ -737,6 +807,7 @@ export class LocalDevService {
       members,
       membersReady,
       ...(activeOverlayDir !== undefined ? { activeOverlayDir } : {}),
+      ...(overlayStale ? { overlayStale: true } : {}),
       ...(restartRequired ? { restartRequired: true } : {}),
     }
   }

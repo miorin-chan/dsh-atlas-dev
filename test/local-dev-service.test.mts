@@ -11,6 +11,7 @@ import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
   patch?: string
+  enginesDsh?: string
   dependencies?: Record<string, string>
   aggregate?: { version: 1; runtimeRowId: string; plugins: string[] }
 } = {}) {
@@ -22,6 +23,7 @@ function createBundleDir(dir: string, name: string, version: string, extra: {
     name,
     version,
     type: 'module',
+    ...(extra.enginesDsh ? { engines: { dsh: extra.enginesDsh } } : {}),
     exports: { '.': './index.js', './client': './client.js' },
     ...(extra.dependencies ? { dependencies: extra.dependencies } : {}),
     dsh: {
@@ -705,4 +707,189 @@ test('local -> npm resolves DSH release-train compatible versions and rejects de
   assert.equal(switched022.mode, 'npm')
   assert.equal(switched022.currentVersion, '0.2.1')
   assert.deepEqual(installCalls.at(-1), { spec: '@miorin/dsh-atlas-demo@0.2.1', registry: customRegistry })
+})
+
+test('detects and rebuilds stale full-local overlays and blocks destructive local -> npm switches on unreleased DSH trains', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-stale-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const profileDir = join(root, 'profiles', 'desktop')
+  const workspaceDir = join(root, 'workspace')
+  mkdirSync(profileDir, { recursive: true })
+
+  const localAgg = join(workspaceDir, 'dsh-atlas-demo')
+  createBundleDir(join(workspaceDir, 'member-a'), '@miorin/member-a', '0.1.2', {
+    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
+  })
+  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.1.2', {
+    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
+    dependencies: { '@miorin/member-a': '0.1.2' },
+    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
+  })
+
+  const { manager: baseManager, installed, ops } = createMemoryManager(profileDir, new Map())
+  let simulateIncompatibleError = false
+  const manager: PluginManagerLike = {
+    ...baseManager,
+    async listBundles() {
+      const list = await baseManager.listBundles()
+      return list.map(item => (
+        simulateIncompatibleError && item.name === '@miorin/dsh-atlas-demo'
+          ? { ...item, error: { code: 'incompatible-version' as const } }
+          : item
+      ))
+    },
+  }
+
+  // Install initial 0.2.3 full-local overlay.
+  await manager.installBundle(`link:${localAgg}`, { enabled: true })
+  const service = new LocalDevService({
+    manager,
+    profileDir,
+    dshVersion: '0.3.0-alpha.1',
+    getWorkspaceDir: () => workspaceDir,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          'dist-tags': { latest: '0.1.2', 'dsh-0.2.3': '0.1.2' },
+          versions: {
+            '0.1.2': {
+              engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' },
+              dsh: { bundle: { patch: './cordis.patch.yml' } },
+            },
+          },
+        }
+      },
+    })) as unknown as typeof fetch,
+  })
+
+  // Promote direct link to managed overlay.
+  await manager.removeBundle('@miorin/dsh-atlas-demo')
+  await manager.installBundle(`link:${localAgg}`, { enabled: true })
+  const regDir = join(root, 'reg', 'demo@0.1.2')
+  createBundleDir(regDir, '@miorin/dsh-atlas-demo', '0.1.2', {
+    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
+    dependencies: { '@miorin/member-a': '0.1.2' },
+    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
+  })
+  const { manager: aggManager, installed: aggInstalled, ops: aggOps } = createMemoryManager(
+    profileDir,
+    new Map([['@miorin/dsh-atlas-demo@0.1.2', regDir]]),
+  )
+  let aggBundleError = false
+  const wrappedAggManager: PluginManagerLike = {
+    ...aggManager,
+    async listBundles() {
+      const list = await aggManager.listBundles()
+      return list.map(item => (
+        aggBundleError && item.name === '@miorin/dsh-atlas-demo'
+          ? { ...item, error: { code: 'incompatible-version' as const } }
+          : item
+      ))
+    },
+  }
+  await wrappedAggManager.installBundle('@miorin/dsh-atlas-demo@0.1.2', { enabled: true })
+  const aggService = new LocalDevService({
+    manager: wrappedAggManager,
+    profileDir,
+    dshVersion: '0.3.0-alpha.1',
+    getWorkspaceDir: () => workspaceDir,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          'dist-tags': { latest: '0.1.2', 'dsh-0.2.3': '0.1.2' },
+          versions: {
+            '0.1.2': {
+              engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' },
+              dsh: { bundle: { patch: './cordis.patch.yml' } },
+            },
+          },
+        }
+      },
+    })) as unknown as typeof fetch,
+  })
+
+  const freshOverlay = await aggService.switchSource('@miorin/dsh-atlas-demo', 'local')
+  const oldOverlayDir = freshOverlay.activeOverlayDir!
+  assert.equal(freshOverlay.overlayStale, undefined)
+  assert.equal(freshOverlay.canSwitchToLocal, false)
+
+  // Workspace checkout migrates to DSH 0.3.0-alpha.1 while overlay still carries 0.2.3 engines.dsh.
+  createBundleDir(join(workspaceDir, 'member-a'), '@miorin/member-a', '0.1.2', {
+    enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0',
+  })
+  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.1.2', {
+    enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0',
+    dependencies: { '@miorin/member-a': '0.1.2' },
+    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
+  })
+  aggBundleError = true
+
+  const staleStatus = await aggService.inspectBundle('@miorin/dsh-atlas-demo')
+  assert.equal(staleStatus.overlayStale, true)
+  assert.equal(staleStatus.canSwitchToLocal, true)
+
+  // Trying local -> npm while npm has no 0.3.0-compatible release fails BEFORE removeBundle.
+  aggOps.length = 0
+  await assert.rejects(
+    () => aggService.switchSource('@miorin/dsh-atlas-demo', 'npm'),
+    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed' && /0\.3\.0-alpha\.1/.test(err.message),
+  )
+  assert.deepEqual(aggOps, [])
+  assert.equal(aggInstalled.get('@miorin/dsh-atlas-demo')?.source, `link:${oldOverlayDir}`)
+
+  // Rebuilding in place via switchSource(..., 'local') writes new 0.3.0 overlay and GCs old overlay.
+  aggBundleError = false
+  const rebuilt = await aggService.switchSource('@miorin/dsh-atlas-demo', 'local')
+  assert.notEqual(rebuilt.activeOverlayDir, oldOverlayDir)
+  assert.equal(existsSync(oldOverlayDir), false)
+  assert.equal(rebuilt.overlayStale, undefined)
+  assert.equal(rebuilt.canSwitchToLocal, false)
+  const rebuiltPkg = JSON.parse(readFileSync(join(rebuilt.activeOverlayDir!, 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
+  assert.equal(rebuiltPkg.engines?.dsh, '>=0.3.0-alpha.1 <0.3.1-0')
+
+  // Offline local -> npm failure on a stale overlay whose previousSpec is rejected falls back to rebuilding fresh overlay.
+  const staleOverlayDir = rebuilt.activeOverlayDir!
+  writeFileSync(join(staleOverlayDir, 'package.json'), `${JSON.stringify({
+    ...JSON.parse(readFileSync(join(staleOverlayDir, 'package.json'), 'utf8')),
+    engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' },
+  }, null, 2)}\n`)
+  const origAggInstall = wrappedAggManager.installBundle.bind(wrappedAggManager)
+  wrappedAggManager.installBundle = async (spec, opts) => {
+    if (!spec.startsWith('link:')) {
+      return { application: 'failed', changed: false, error: { code: 'incompatible-version', diagnostic: 'npm 0.2.3 rejected' } }
+    }
+    const pkg = JSON.parse(readFileSync(join(spec.slice(5), 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
+    if (pkg.engines?.dsh?.includes('0.2.3')) {
+      return { application: 'failed', changed: false, error: { code: 'incompatible-version', diagnostic: 'stale overlay rejected' } }
+    }
+    return origAggInstall(spec, opts)
+  }
+  const offlineService = new LocalDevService({
+    manager: wrappedAggManager,
+    profileDir,
+    dshVersion: '0.3.0-alpha.1',
+    getWorkspaceDir: () => workspaceDir,
+    fetchImpl: (async () => { throw new Error('offline') }) as unknown as typeof fetch,
+  })
+  await assert.rejects(
+    () => offlineService.switchSource('@miorin/dsh-atlas-demo', 'npm'),
+    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed',
+  )
+  const recovered = aggInstalled.get('@miorin/dsh-atlas-demo')
+  assert.ok(recovered, 'bundle must remain installed after stale-overlay restore fallback')
+  assert.notEqual(recovered.source, `link:${staleOverlayDir}`)
+  const recoveredPkg = JSON.parse(readFileSync(join(recovered.source.slice(5), 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
+  assert.equal(recoveredPkg.engines?.dsh, '>=0.3.0-alpha.1 <0.3.1-0')
+  assert.equal(existsSync(staleOverlayDir), false)
+
+  // Suppress unused locals from initial setup block check.
+  assert.equal(typeof service.overview, 'function')
+  assert.equal(installed.size, 1)
+  assert.equal(simulateIncompatibleError, false)
+  assert.ok(ops.length > 0)
 })

@@ -418,3 +418,64 @@ export async function verifyOverlay(
     }
   }
 }
+
+function resolveEntrypointRel(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim() !== '' && !value.includes('*')) {
+    return value
+  }
+  const record = asRecord(value)
+  const fallback = record?.default
+  if (typeof fallback === 'string' && fallback.trim() !== '' && !fallback.includes('*')) {
+    return fallback
+  }
+  return undefined
+}
+
+function runtimeEntrypointPaths(manifest: Readonly<Record<string, unknown>>): string[] {
+  const exportsObj = asRecord(manifest.exports)
+  const mainEntry = exportsObj !== undefined
+    ? resolveEntrypointRel(exportsObj['.'])
+    : (typeof manifest.main === 'string' && manifest.main.trim() !== '' ? manifest.main : undefined)
+  const clientEntry = exportsObj !== undefined ? resolveEntrypointRel(exportsObj['./client']) : undefined
+  return [...new Set([mainEntry, clientEntry].filter((rel): rel is string => rel !== undefined))]
+}
+
+export async function isOverlayStale(options: {
+  readonly checkedInstalled: CheckedBundle | undefined
+  readonly checkedLocal: CheckedBundle
+  readonly hasBundleError?: boolean
+}): Promise<boolean> {
+  const { checkedInstalled, checkedLocal, hasBundleError } = options
+  if (hasBundleError === true || checkedInstalled === undefined) return true
+  if (checkedInstalled.version !== checkedLocal.version) return true
+
+  const installedDsh = asRecord(checkedInstalled.manifest.dsh)
+  const localDsh = asRecord(checkedLocal.manifest.dsh)
+  const installedBundle = asRecord(installedDsh?.bundle)
+  const localBundle = asRecord(localDsh?.bundle)
+  const comparisons: ReadonlyArray<readonly [unknown, unknown]> = [
+    [checkedInstalled.manifest.engines ?? null, checkedLocal.manifest.engines ?? null],
+    [checkedInstalled.manifest.peerDependencies ?? null, checkedLocal.manifest.peerDependencies ?? null],
+    [checkedInstalled.manifest.exports ?? null, checkedLocal.manifest.exports ?? null],
+    [checkedInstalled.aggregate ?? null, checkedLocal.aggregate ?? null],
+    [installedDsh?.client ?? null, localDsh?.client ?? null],
+    [installedBundle?.platforms ?? null, localBundle?.platforms ?? null],
+  ]
+  for (const [installedVal, localVal] of comparisons) {
+    if (JSON.stringify(installedVal) !== JSON.stringify(localVal)) return true
+  }
+
+  for (const rel of runtimeEntrypointPaths(checkedLocal.manifest)) {
+    try {
+      const [installedBytes, localBytes] = await Promise.all([
+        readFile(join(checkedInstalled.root, rel)),
+        readFile(join(checkedLocal.root, rel)),
+      ])
+      if (!installedBytes.equals(localBytes)) return true
+    } catch {
+      return true
+    }
+  }
+
+  return false
+}

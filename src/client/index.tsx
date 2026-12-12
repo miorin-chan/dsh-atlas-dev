@@ -219,6 +219,11 @@ export function apply(ctx: ClientContext): void {
                 {t('localCheckoutUnavailable')}
               </p>
             )}
+            {status.overlayStale && (
+              <p className="dsh-atlas-dev-status" data-stale="">
+                {t('overlayStaleHint')}
+              </p>
+            )}
             {isRowBusy && (
               <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>
             )}
@@ -246,7 +251,7 @@ export function apply(ctx: ClientContext): void {
                 disabled={busy || !canSwitch}
                 onClick={() => onAction({ action: 'switch', packageName: status.packageName, mode: 'local' })}
               >
-                {t('switchAllToLocal')}
+                {t(status.overlayStale && !status.members.some(m => m.mode !== 'local') ? 'rebuildLocalOverlay' : 'switchAllToLocal')}
               </Button>
             )}
             <SourceSegmentedControl
@@ -396,10 +401,33 @@ export function apply(ctx: ClientContext): void {
     }
     const canNavigate = typeof getPluginNavigation()?.openBundle === 'function'
     const allBundles = overview?.bundles ?? []
+    const staleBundles = allBundles.filter(item => item.mode === 'local' && item.overlayStale && item.canSwitchToLocal)
     const expandablePackages = allBundles
       .filter(item => item.isAggregate && item.members.length > 0)
       .map(item => item.packageName)
     const allExpanded = expandablePackages.length > 0 && expandablePackages.every(pkg => Boolean(expandedBundles[pkg]))
+
+    async function rebuildAllStale() {
+      if (busy || !canSwitch || staleBundles.length === 0) return
+      setSwitchError(undefined)
+      try {
+        for (const item of staleBundles) {
+          setBusyTarget({ packageName: item.packageName })
+          const response = await requestLocalDev<BundleLocalDevStatus>({
+            action: 'switch',
+            packageName: item.packageName,
+            mode: 'local',
+          })
+          if (!response.ok) {
+            setSwitchError({ packageName: item.packageName, code: response.error, detail: response.detail })
+            return
+          }
+        }
+      } finally {
+        setBusyTarget(undefined)
+        emitUpdate()
+      }
+    }
 
     const toggleExpanded = (packageName: string) => {
       setExpandedBundles(prev => {
@@ -499,6 +527,18 @@ export function apply(ctx: ClientContext): void {
                 onClick={toggleExpandAll}
               />
             </Tooltip>
+          )}
+          {staleBundles.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="dsh-atlas-dev-rebuild-all"
+              data-atlas-dev-rebuild-all=""
+              disabled={busy || !canSwitch}
+              onClick={() => { void rebuildAllStale() }}
+            >
+              {t('rebuildAllStaleOverlays', { count: staleBundles.length })}
+            </Button>
           )}
         </div>
 

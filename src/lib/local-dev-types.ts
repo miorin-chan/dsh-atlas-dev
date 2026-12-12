@@ -60,6 +60,7 @@ export interface BundleLocalDevStatus {
   readonly members: readonly MemberLocalStatus[]
   readonly membersReady: boolean
   readonly activeOverlayDir?: string
+  readonly overlayStale?: boolean
   readonly restartRequired?: boolean
 }
 

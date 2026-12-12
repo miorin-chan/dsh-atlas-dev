@@ -1207,3 +1207,178 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
   assert.equal(entryErrorListener, undefined)
   assert.equal(entriesStateListeners.size, 0)
 })
+
+test('surfaces stale local overlays with per-row, detail, and batch rebuild actions', async () => {
+  const effects: Array<() => void> = []
+  const fetchRequests: Array<{ action: string; packageName?: string; mode?: string }> = []
+  const originalFetch = globalThis.fetch
+  const staleSet = new Set(['@miorin/dsh-atlas-continuity', '@miorin/dsh-atlas-runtime'])
+
+  const statusFor = (pkgName: string) => {
+    const stale = staleSet.has(pkgName)
+    return {
+      packageName: pkgName,
+      installed: true,
+      enabled: true,
+      official: false,
+      isAggregate: true,
+      manageable: true,
+      mode: 'local',
+      currentSource: `link:/home/dsh-atlas-local-dev/overlays/desktop/${pkgName}/overlay-1`,
+      currentVersion: '0.1.2',
+      canSwitchToLocal: stale,
+      canSwitchToNpm: true,
+      localCheckoutAvailable: true,
+      members: [
+        {
+          name: '@miorin/member-a',
+          checkoutDir: '/repos/member-a',
+          available: true,
+          bundledAvailable: false,
+          mode: 'local',
+          canSwitchToLocal: false,
+          canSwitchToNpm: false,
+        },
+      ],
+      membersReady: true,
+      activeOverlayDir: `/home/dsh-atlas-local-dev/overlays/desktop/${pkgName}/overlay-1`,
+      ...(stale ? { overlayStale: true } : {}),
+    }
+  }
+
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; packageName?: string; mode?: string }
+    fetchRequests.push(body)
+    if (body.action === 'overview') {
+      return {
+        async json() {
+          return {
+            ok: true,
+            value: {
+              workspaceDir: '/repos',
+              workspaceDirValid: true,
+              bundles: [
+                statusFor('@miorin/dsh-atlas-continuity'),
+                statusFor('@miorin/dsh-atlas-runtime'),
+              ],
+            },
+          }
+        },
+      } as Response
+    }
+    if (body.action === 'inspect' && body.packageName) {
+      return { async json() { return { ok: true, value: statusFor(body.packageName!) } } } as Response
+    }
+    if (body.action === 'switch' && body.packageName && body.mode === 'local') {
+      staleSet.delete(body.packageName)
+      return { async json() { return { ok: true, value: statusFor(body.packageName!) } } } as Response
+    }
+    throw new Error(`Unexpected request: ${JSON.stringify(body)}`)
+  }) as typeof fetch
+
+  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  const locales = new Map<string, Record<string, Record<string, string>>>()
+  const form = {
+    snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '/repos' } },
+    getSnapshot() { return this.snapshot },
+    subscribe() { return () => {} },
+  }
+  const t = (key: string, params?: Record<string, unknown>) => {
+    const template = locales.get('dsh-atlas-dev')?.zh[key] ?? key
+    return params ? template.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k] ?? '')) : template
+  }
+
+  const views: Array<ReturnType<typeof create>> = []
+  try {
+    plugin.apply({
+      effect(install: () => () => void) { effects.push(install()) },
+      on: () => () => {},
+      get: () => undefined,
+      remote: {
+        pluginManager: {
+          listBundles: async () => ({
+            ok: true,
+            value: [
+              { name: '@miorin/dsh-atlas-continuity', installed: true, enabled: true, official: false, rows: [] },
+              { name: '@miorin/dsh-atlas-runtime', installed: true, enabled: true, official: false, rows: [] },
+            ],
+          }),
+        },
+        $on: () => () => {},
+      },
+      configForms: { get: () => form },
+      locale: {
+        bind: () => t,
+        subscribe: () => () => {},
+        getSnapshot: () => 'zh',
+        resolveText: (value: unknown) => (typeof value === 'string' ? value : ''),
+        register(namespace: string, labels: Record<string, Record<string, string>>) {
+          locales.set(namespace, labels)
+          return () => locales.delete(namespace)
+        },
+      },
+      slots: {
+        inject: (_slot: string, register: () => () => void) => register(),
+        registerFactory: () => () => {},
+        register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
+          slots.set(`${options.name}:${options.key ?? options.id}`, render)
+          return () => slots.delete(`${options.name}:${options.key ?? options.id}`)
+        },
+      },
+    })
+
+    const DevPanel = slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+    const DetailAction = slots.get('plugins.detail.actions:@miorin/dsh-atlas-dev')!
+    const DetailSection = slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')!
+
+    let panelView!: ReturnType<typeof create>
+    let detailActionView!: ReturnType<typeof create>
+    let detailSectionView!: ReturnType<typeof create>
+    const subject = { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-continuity', installed: true, official: false } }
+
+    await act(async () => {
+      panelView = create(createElement(DevPanel as never, { view: 'page', useRemoteAccess: () => true }))
+      detailActionView = create(createElement(DetailAction as never, { subject, t, useRemoteAccess: () => true }))
+      detailSectionView = create(createElement(DetailSection as never, { subject, t, useRemoteAccess: () => true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    views.push(panelView, detailActionView, detailSectionView)
+
+    // Panel shows batch rebuild button ("重建陈旧快照（2）"), stale hint, and per-row rebuild button.
+    const rebuildAllBtn = panelView.root.findByProps({ 'data-atlas-dev-rebuild-all': '' })
+    assert.equal(textContent(rebuildAllBtn), '重建陈旧快照（2）')
+    const rowPromoteBtn = panelView.root.findByProps({ 'data-atlas-dev-promote': '@miorin/dsh-atlas-continuity' })
+    assert.equal(textContent(rowPromoteBtn), '重建本地快照')
+    assert.equal(panelView.root.findAllByProps({ 'data-stale': '' }).length, 2)
+
+    // Detail action and section show rebuild button and stale hint.
+    const detailRebuildBtn = detailActionView.root.findByProps({ 'data-atlas-dev-detail-rebuild': '@miorin/dsh-atlas-continuity' })
+    assert.equal(textContent(detailRebuildBtn), '重建本地快照')
+    assert.equal(detailSectionView.root.findAllByProps({ 'data-stale': '' }).length, 1)
+    assert.equal(textContent(detailSectionView.root.findByProps({ 'data-atlas-dev-promote': '@miorin/dsh-atlas-continuity' })), '重建本地快照')
+
+    // Clicking batch rebuild sequentially switches both stale bundles to local and clears stale controls.
+    await act(async () => {
+      rebuildAllBtn.props.onClick()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const switchCalls = fetchRequests.filter(req => req.action === 'switch')
+    assert.deepEqual(switchCalls, [
+      { action: 'switch', packageName: '@miorin/dsh-atlas-continuity', mode: 'local' },
+      { action: 'switch', packageName: '@miorin/dsh-atlas-runtime', mode: 'local' },
+    ])
+    assert.equal(panelView.root.findAllByProps({ 'data-atlas-dev-rebuild-all': '' }).length, 0)
+    assert.equal(panelView.root.findAllByProps({ 'data-stale': '' }).length, 0)
+    assert.equal(detailActionView.root.findAllByProps({ 'data-atlas-dev-detail-rebuild': '@miorin/dsh-atlas-continuity' }).length, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const view of views) act(() => view.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
+})
