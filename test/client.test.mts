@@ -471,7 +471,11 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     },
     remote: {
       pluginManager: {
-        async listBundles() {
+        async listBundles(...args: unknown[]) {
+          if (args.length !== 1) {
+            throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+          }
+          assert.deepEqual(args[0], {})
           return {
             ok: true,
             value: [
@@ -1296,13 +1300,19 @@ test('surfaces stale local overlays with per-row, detail, and batch rebuild acti
       get: () => undefined,
       remote: {
         pluginManager: {
-          listBundles: async () => ({
-            ok: true,
-            value: [
-              { name: '@miorin/dsh-atlas-continuity', installed: true, enabled: true, official: false, rows: [] },
-              { name: '@miorin/dsh-atlas-runtime', installed: true, enabled: true, official: false, rows: [] },
-            ],
-          }),
+          listBundles: async (...args: unknown[]) => {
+            if (args.length !== 1) {
+              throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+            }
+            assert.deepEqual(args[0], {})
+            return {
+              ok: true,
+              value: [
+                { name: '@miorin/dsh-atlas-continuity', installed: true, enabled: true, official: false, rows: [] },
+                { name: '@miorin/dsh-atlas-runtime', installed: true, enabled: true, official: false, rows: [] },
+              ],
+            }
+          },
         },
         $on: () => () => {},
       },
@@ -1379,6 +1389,114 @@ test('surfaces stale local overlays with per-row, detail, and batch rebuild acti
   } finally {
     globalThis.fetch = originalFetch
     for (const view of views) act(() => view.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
+})
+
+test('client pluginManager.listBundles falls back on legacy 0-arg gateway and tolerates non-arity failure', async () => {
+  const originalFetch = globalThis.fetch
+  const effects: Array<() => void> = []
+  globalThis.fetch = (async () => ({
+    ok: true,
+    async json() {
+      return { ok: true, value: { workspaceDir: '/work', workspaceDirValid: true, bundles: [] } }
+    },
+  })) as unknown as typeof fetch
+
+  const legacyCalls: unknown[][] = []
+  const legacySlots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  const formSnap = { status: 'ready', writable: true, value: { localWorkspaceDir: '/work' } }
+  const makeForm = () => ({
+    getSnapshot: () => formSnap,
+    subscribe: () => () => {},
+    mutate: async () => true,
+  })
+  plugin.apply({
+    effect(install: () => () => void) { effects.push(install()) },
+    on: () => () => {},
+    get: () => undefined,
+    remote: {
+      pluginManager: {
+        async listBundles(...args: unknown[]) {
+          legacyCalls.push(args)
+          if (args.length !== 0) {
+            throw new Error(`client api: pluginManager/listBundles expected 0 argument(s), got ${args.length}`)
+          }
+          return { ok: true, value: [{ name: '@miorin/dsh-atlas-list', meta: { title: 'List Atlas' }, rows: [] }] }
+        },
+      },
+      $on: () => () => {},
+    },
+    configForms: { get: makeForm },
+    locale: {
+      bind: () => (key: string) => key,
+      subscribe: () => () => {},
+      getSnapshot: () => 'en',
+      resolveText: (value: unknown) => (typeof value === 'string' ? value : ''),
+      register: () => () => {},
+    },
+    slots: {
+      inject: (_: string, register: () => () => void) => register(),
+      registerFactory: () => () => {},
+      register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
+        legacySlots.set(`${options.name}:${options.key ?? options.id}`, render)
+        return () => {}
+      },
+    },
+  })
+
+  let failCalls = 0
+  const failSlots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  plugin.apply({
+    effect(install: () => () => void) { effects.push(install()) },
+    on: () => () => {},
+    get: () => undefined,
+    remote: {
+      pluginManager: {
+        async listBundles() {
+          failCalls += 1
+          throw new Error('gateway/internal')
+        },
+      },
+      $on: () => () => {},
+    },
+    configForms: { get: makeForm },
+    locale: {
+      bind: () => (key: string) => key,
+      subscribe: () => () => {},
+      getSnapshot: () => 'en',
+      resolveText: (value: unknown) => (typeof value === 'string' ? value : ''),
+      register: () => () => {},
+    },
+    slots: {
+      inject: (_: string, register: () => () => void) => register(),
+      registerFactory: () => () => {},
+      register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
+        failSlots.set(`${options.name}:${options.key ?? options.id}`, render)
+        return () => {}
+      },
+    },
+  })
+
+  let legacyView: ReturnType<typeof create> | undefined
+  let failView: ReturnType<typeof create> | undefined
+  try {
+    const LegacyPanel = legacySlots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+    const FailPanel = failSlots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+    await act(async () => {
+      legacyView = create(createElement(LegacyPanel as never, { view: 'page', useRemoteAccess: () => true }))
+      failView = create(createElement(FailPanel as never, { view: 'page', useRemoteAccess: () => true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    assert.equal(legacyCalls.some(args => args.length === 1), true)
+    assert.equal(legacyCalls.some(args => args.length === 0), true)
+    assert.equal(failCalls >= 1, true)
+    assert.ok(failView!.toJSON())
+  } finally {
+    globalThis.fetch = originalFetch
+    if (legacyView !== undefined) act(() => legacyView.unmount())
+    if (failView !== undefined) act(() => failView.unmount())
     for (const dispose of effects.reverse()) dispose()
   }
 })

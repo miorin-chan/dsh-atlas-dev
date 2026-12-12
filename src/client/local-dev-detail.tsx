@@ -35,6 +35,23 @@ export type TranslateFn = PropsLocale<'dsh-atlas-dev'>['t']
 export type ResolveTextFn = LocaleRuntime['resolveText']
 type LocalizedText = Parameters<ResolveTextFn>[0]
 
+/**
+ * Call Client `pluginManager.listBundles({})` for DSH 0.3.0+ strict positional arity,
+ * falling back to 0 arguments when running on legacy DSH 0.2.2/0.2.3 gateways.
+ */
+export async function listAllBundles(
+  manager: Pick<ClientRemote['pluginManager'], 'listBundles'>,
+): ReturnType<ClientRemote['pluginManager']['listBundles']> {
+  try {
+    return await manager.listBundles({})
+  } catch (error) {
+    if (error instanceof Error && /expected 0 argument/.test(error.message)) {
+      return await (manager.listBundles as () => ReturnType<ClientRemote['pluginManager']['listBundles']>)()
+    }
+    throw error
+  }
+}
+
 interface LocalDevBadgeProps extends PluginDetailProps {
   readonly store: DetailStore
   readonly diagnostics?: RuntimeDiagnosticsStore
@@ -620,7 +637,7 @@ export function LocalDevDetailSection({ subject, store, diagnostics, t, canSwitc
   useEffect(() => {
     if (!showMembers || typeof manager?.listBundles !== 'function') return
     let active = true
-    void manager.listBundles().then(result => {
+    void listAllBundles(manager).then(result => {
       if (active && result.ok) setBundleInfo(result.value.find(item => item.name === packageName))
     }).catch(() => {})
     return () => { active = false }

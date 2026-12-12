@@ -36,6 +36,7 @@ import {
   ChevronArrow,
   CountPill,
   ExpandAllIcon,
+  listAllBundles,
   LocalDevBadge,
   LocalDevDetailAction,
   LocalDevDetailSection,
@@ -323,7 +324,7 @@ export function apply(ctx: ClientContext): void {
       setLoading(true)
       void Promise.all([
         fetchLocalDevOverview(controller.signal),
-        manager.listBundles().catch(() => ({ ok: false as const })),
+        listAllBundles(manager).catch(() => ({ ok: false as const })),
       ]).then(([overviewRes, listRes]) => {
         if (controller.signal.aborted) return
         if (overviewRes.ok) {
@@ -595,7 +596,7 @@ export function apply(ctx: ClientContext): void {
     const stopDiagnostics = diagnostics.start()
     const syncBundlesCatalog = () => {
       if (typeof manager.listBundles !== 'function') return
-      void manager.listBundles().then(result => {
+      void listAllBundles(manager).then(result => {
         if (!disposed && result.ok && 'value' in result) {
           diagnostics.updateCatalog({ bundles: result.value })
         }
