@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-atlas-dev",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Switch installed bundles and aggregate sub-plugins between npm and local workspace checkouts.",
   "type": "module",
