@@ -38,6 +38,7 @@ import {
   resolveRegistryList,
   type RegistryConfigLike,
 } from './registry-target.js'
+import { OperationGate } from './operation-gate.js'
 
 export interface PluginManagerLike {
   listBundles(): Promise<BundleInfo[]>
@@ -54,6 +55,7 @@ export interface LocalDevServiceOptions {
   readonly installAnchor?: string
   readonly dshVersion?: string
   readonly fetchImpl?: typeof fetch
+  readonly gate?: OperationGate
 }
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -166,10 +168,12 @@ function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus
 }
 
 export class LocalDevService {
-  private busy = false
   private startupGcPromise: Promise<void> | undefined
+  private readonly gate: OperationGate
 
-  constructor(private readonly options: LocalDevServiceOptions) {}
+  constructor(private readonly options: LocalDevServiceOptions) {
+    this.gate = options.gate ?? new OperationGate()
+  }
 
   private async ensureStartupGc(installedBundles: readonly BundleInfo[]): Promise<void> {
     if (this.startupGcPromise !== undefined) {
@@ -246,8 +250,7 @@ export class LocalDevService {
 
   async switchSource(packageName: string, mode: SourceMode): Promise<BundleLocalDevStatus> {
     if (packageName === PACKAGE) throw new LocalDevError('protected', `${PACKAGE} cannot replace itself`)
-    if (this.busy) throw new LocalDevError('busy', 'Another local development operation is in progress')
-    this.busy = true
+    if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
     try {
       const bundles = await this.options.manager.listBundles()
       await this.ensureStartupGc(bundles)
@@ -380,14 +383,13 @@ export class LocalDevService {
           : new LocalDevError('switch-failed', error instanceof Error ? error.message : String(error))
       }
     } finally {
-      this.busy = false
+      this.gate.leave()
     }
   }
 
   async switchMember(packageName: string, memberName: string, mode: SourceMode): Promise<BundleLocalDevStatus> {
     if (packageName === PACKAGE) throw new LocalDevError('protected', `${PACKAGE} cannot replace itself`)
-    if (this.busy) throw new LocalDevError('busy', 'Another local development operation is in progress')
-    this.busy = true
+    if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
     try {
       const bundles = await this.options.manager.listBundles()
       await this.ensureStartupGc(bundles)
@@ -459,7 +461,7 @@ export class LocalDevService {
         overlay,
       })
     } finally {
-      this.busy = false
+      this.gate.leave()
     }
   }
 

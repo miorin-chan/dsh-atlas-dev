@@ -2,12 +2,14 @@
 
 - [产品设计](../DESIGN.md)：定位、目标体验、边界与成功标准。
 - [使用说明](../README.zh.md) · [English README](../README.md)：插件安装、工作区路径配置及来源切换入口。
+- [插件集合与三段式开关](#插件集合与三段式开关)：集合存储、批量执行和面板交互契约。
 
 ## 定位与边界
 
 - `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
   启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
+  插件集合是独立的用户数据，通过宿主 `storageDomain` 按 profile 保存，不进入 `Config`；停用插件不会主动清空它。
 - 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换 `@miorin/dsh-atlas-atlas`、
   各 `dsh.aggregate` 聚合包及普通独立插件包的来源。
 
@@ -54,6 +56,55 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   单包 15 秒内累计 ≥ 3 次 ≥ 100 ms 的阻塞帧仅在脚本 URL 可明确归因到单包时（如懒加载分片或客户端 HMR 单独
   热替换后的脚本；启动期多插件 combo 脚本 `/plugins/??...` 刻意跳过以避免误伤邻居）在面板与详情页提示，不弹全局胶囊。
 
+## 插件集合与三段式开关
+
+### 数据与存储
+
+- 集合类型和请求解析在 `src/lib/collection-types.ts`。一条集合记录只包含 `id`、名称、成员、修订号与创建时间；
+  成员是整包 `bundle`（包名）或插件行 `row`（包名 + patch 行 id），不持久化运行时 `entryId`、模块名或标题。
+- `src/lib/collection-store.ts` 在 `storageDomain` 中打开领域 `atlas_dev_collections`（版本 1、`per-record`、
+  `collections` 表）；记录在读入时重新校验，不能解析的旧记录使领域打开失败并让面板提示存储不可用，不自动删除集合。
+  `storageDomain` 不可用时来源切换照常工作，集合区只显示说明。
+- 集合只保存成员关系；当前开关状态由 `listBundles()` 与 `listPlugins()` 即时推导。
+  可用成员全部开启、全部关闭或混合时，分别返回 `on`、`off`、`mixed`；没有可用成员时为 `empty`。
+  失效成员和只读、自保护成员单独计数，不参与开关状态判定。
+- 集合可以重叠。实际状态始终只有 DSH 的 profile 状态一份；另一个集合或原生插件页改动成员后，集合状态随下次读取变化，
+  后执行的集合命令覆盖先执行的结果。
+
+### 批量命令与并发
+
+- Host 路由 `/api/dsh-atlas-dev/collections` 与来源切换路由一样经 `connection.fetch` 的 owner 准入注册，
+  请求体上限 256 KiB，动作为 `snapshot`、`operation`、`save`、`delete` 与 `toggle`。
+  `save`/`delete` 校验修订号；失效修订返回 `conflict`，避免覆盖另一窗口的修改。
+- `src/lib/collection-service.ts` 负责计划与执行。
+  `toggle` 先按集合和 `pluginManager` 的当前状态构造每一步：开启时先选中所属包未开启的行成员所需的前置包，
+  再开启整包成员，最后重新解析并开启行成员；关闭时先停用行成员，再取消整包成员。
+  已经达到目标或明确不可用的项直接记为 `unchanged`/`skipped`。
+- 执行只调用 `pluginManager.setBundleEnabled` 与 `setPluginEnabled`，不是原生事务：
+  某项出现错误或返回 `application: 'failed'` 时停止后续步骤，保留已完成部分，剩余项记为 `not-run`；
+  `restart-required`、`overridden` 作为各自的成员结果返回，不折算成普通成功，也不自动重启 DSH。
+  同一目标重试会跳过已达标项。
+- Host 在内存中保留最近一次操作及其逐步结果，`operation` 供客户端轮询。
+  `src/lib/operation-gate.ts` 让来源切换、集合批量与集合保存/删除互斥，忙时返回 `busy`。
+  进程重启后面板重新读取实际状态；集合数据仍在 `storageDomain` 中。
+- 集合不能以 `@miorin/dsh-atlas-dev` 自身为成员；目录也不列出该包，解析为自保护原因 `self`。
+  DSH 标记 `management-required` 或 `unaddressable` 的包、行以及已卸载的包或已移除的行以对应原因跳过，成员保留。
+
+### 面板交互
+
+- `src/client/collections.tsx` 在 `plugins.bundle.config` 的 page 视图中渲染“插件集合”区域，不注册新 slot。
+  `src/client/collections-api.ts` 复用 `src/client/transport.ts` 的 owner 路由请求。
+- 集合行使用三段式开关：轨道上的三个停靠点对应全关、部分开启与全开，当前状态由真实成员状态决定。
+  部分开启时，指针拖动超过阈值即按方向选择全关或全开；开关上还有两个可聚焦的目标按钮，
+  端点相同、禁用或空集合时不发起操作。
+  拖动或选择目标后，目标位置保持到一次操作结束，操作失败或没有变化再回到实际位置。
+- 编辑器只允许每个包选择“整包”或若干行中的一种。
+  被阻止、失效或不存在的成员在“不可用成员”中保留并可移除；保存前展示开启时会被一并选中的前置包。
+  命名、成员和删除操作不改变插件启停状态；删除需要二次确认。
+  编辑与集合开关在来源切换、批量操作或无权限时禁用。
+- 操作结果区展示正在执行或最近一次集合操作，按“前置包/成员”标出每项结果与原因，可收起；
+  需要重启和被覆盖的原因直接显示，失败保留错误码与诊断文本。
+
 ## 本地安装与开发检查
 
 ```sh
@@ -63,4 +114,17 @@ npm run check
 ```
 
 从工作区根目录运行 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`。
+集合逻辑的测试在 `test/collection-service.test.mts`、`test/collection-host.test.mts` 与 `test/client.test.mts`。
 开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。
+
+## 验证记录
+
+### 2026-12-17：一次性 Web profile 中的集合与三段式开关
+
+通过 `tools/dsh-web-dev.mts` 建立一次性 Web profile，以预构建方式链接本插件并在真实 DSH Web 页面操作：
+
+- 通过编辑器创建整包集合，集合从“全部关闭”用目标按钮切到“全部开启”再切回，并确认对应 bundle 的启用状态随之变化。
+- 为未启用包 `@deepseek-ai/dsh-experimental-auto-review` 创建行成员集合；编辑器提示需要一并选中的包，
+  朝开启方向拖动后 Host 结果先报告前置包已应用、再处理成员行，所属 bundle 变为已启用。
+- 让集合处于部分开启，分别向关闭和开启方向拖动三段式开关，集合与成员状态按拖动方向变化。
+- 刷新页面并重新进入插件详情页后，六个集合仍可读取；全程无控制台错误、异常或失败日志。

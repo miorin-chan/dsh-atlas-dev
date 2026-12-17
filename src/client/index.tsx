@@ -29,6 +29,7 @@ import {
   type LocalDevRequest,
 } from '../lib/local-dev-types.js'
 import { createDetailStore } from './detail-store.js'
+import { PluginsCollections } from './collections.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
@@ -310,6 +311,7 @@ export function apply(ctx: ClientContext): void {
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<{ readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [busyTarget, setBusyTarget] = useState<BusyTarget>()
+    const [collectionsBusy, setCollectionsBusy] = useState(false)
     const [switchError, setSwitchError] = useState<{ readonly packageName: string; readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [expandedBundles, setExpandedBundles] = useState<Readonly<Record<string, true>>>({})
     const [tick, setTick] = useState(0)
@@ -350,7 +352,10 @@ export function apply(ctx: ClientContext): void {
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
     const canSwitch = canInstall && canRemove
-    const busy = saving || busyTarget !== undefined
+    const sourceBusy = saving || busyTarget !== undefined
+    const busy = sourceBusy || collectionsBusy
+    const canOperateCollections = useRemoteAccess('pluginManager/setBundleEnabled')
+      && useRemoteAccess('pluginManager/setPluginEnabled')
 
     async function saveWorkspaceDir() {
       const trimmed = workspaceDir.trim()
@@ -513,6 +518,17 @@ export function apply(ctx: ClientContext): void {
           {justSaved && !pathDirty && <p className="dsh-atlas-dev-status" role="status">{t('localDevSaved')}</p>}
           {saveFailed && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t('localDevApplyFailed')}</p>}
         </section>
+
+        <PluginsCollections
+          t={t}
+          resolveText={resolveText}
+          bundleMeta={bundleMeta}
+          canOperate={canOperateCollections}
+          disabled={sourceBusy}
+          refreshToken={tick}
+          onBusyChange={setCollectionsBusy}
+          onChanged={emitUpdate}
+        />
 
         <div className="dsh-atlas-dev-heading-row">
           <h4 className="dsh-atlas-dev-heading" id={listId}>{t('installedBundles')}</h4>

@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance } from 'react-test-renderer'
+import { COLLECTIONS_ROUTE } from '../lib/collection-types.js'
+import { LOCAL_DEV_ROUTE } from '../lib/local-dev-types.js'
 
 let registration: { id: string; factory: (require: (id: string) => unknown) => { name?: string; inject: string[]; apply: (ctx: unknown) => void } }
 ;(globalThis as Record<string, unknown>).window = {
@@ -1497,6 +1499,423 @@ test('client pluginManager.listBundles falls back on legacy 0-arg gateway and to
     globalThis.fetch = originalFetch
     if (legacyView !== undefined) act(() => legacyView.unmount())
     if (failView !== undefined) act(() => failView.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
+})
+
+test('renders collections and drags a partially on three-state switch toward all on or all off', async () => {
+  const effects: Array<() => void> = []
+  const requests: Array<Record<string, unknown>> = []
+  const originalFetch = globalThis.fetch
+  const collectionA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const collectionB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const bundleMeta: Record<string, Record<string, unknown>> = {
+    '@scope/a': { name: '@scope/a', meta: { title: 'Alpha' }, rows: [] },
+    '@scope/b': { name: '@scope/b', meta: { title: 'Beta' }, rows: [] },
+    '@scope/c': { name: '@scope/c', meta: { title: 'Gamma' }, rows: [] },
+    '@scope/d': { name: '@scope/d', meta: { title: 'Delta' }, rows: [] },
+  }
+  const collectionView = (id: string, name: string, a: { on: boolean }, b: { on: boolean }) => ({
+    id,
+    name,
+    revision: 1,
+    createdAt: 1,
+    state: a.on && b.on ? 'on' : !a.on && !b.on ? 'off' : 'mixed',
+    onCount: Number(a.on) + Number(b.on),
+    offCount: Number(!a.on) + Number(!b.on),
+    unavailableCount: 0,
+    blockedCount: 0,
+    members: [
+      { target: { kind: 'bundle', packageName: '@scope/a' }, status: a.on ? 'on' : 'off' },
+      { target: { kind: 'bundle', packageName: '@scope/b' }, status: b.on ? 'on' : 'off' },
+    ],
+  })
+  const state = {
+    a: { on: true },
+    b: { on: false },
+    c: { on: true },
+    d: { on: false },
+  }
+  let applicationTick = 0
+  const snapshot = () => ({
+    available: true,
+    collections: [
+      collectionView(collectionA, 'Right', state.a, state.b),
+      collectionView(collectionB, 'Left', state.c, state.d),
+    ],
+    catalog: [
+      { packageName: '@scope/a', enabled: true, rows: [] },
+      { packageName: '@scope/b', enabled: false, rows: [] },
+      { packageName: '@scope/c', enabled: true, rows: [] },
+      { packageName: '@scope/d', enabled: false, rows: [] },
+    ],
+  })
+
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    const path = String(url)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (path === LOCAL_DEV_ROUTE) {
+      requests.push({ path, ...body })
+      return {
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            value: { workspaceDir: '', workspaceDirValid: true, bundles: [] },
+          }
+        },
+      } as unknown as Response
+    }
+    if (path === COLLECTIONS_ROUTE) {
+      requests.push({ path, ...body })
+      if (body.action === 'snapshot') {
+        return { status: 200, async json() { return { ok: true, value: snapshot() } } } as unknown as Response
+      }
+      if (body.action === 'operation') {
+        return { status: 200, async json() { return { ok: true, value: null } } } as unknown as Response
+      }
+      if (body.action === 'toggle') {
+        applicationTick += 1
+        const command = body.command as 'on' | 'off'
+        if (body.id === collectionA) {
+          state.a.on = command === 'on'
+          state.b.on = command === 'on'
+          return {
+            status: 200,
+            async json() {
+              return {
+                ok: true,
+                value: {
+                  id: `operation-${applicationTick}`,
+                  collectionId: collectionA,
+                  collectionName: 'Right',
+                  command,
+                  state: 'done',
+                  failed: false,
+                  startedAt: 1,
+                  finishedAt: 2,
+                  results: [],
+                },
+              }
+            },
+          } as unknown as Response
+        }
+        if (body.id === collectionB) {
+          state.c.on = command === 'on'
+          state.d.on = command === 'on'
+          return {
+            status: 200,
+            async json() {
+              return {
+                ok: true,
+                value: {
+                  id: `operation-${applicationTick}`,
+                  collectionId: collectionB,
+                  collectionName: 'Left',
+                  command,
+                  state: 'done',
+                  failed: false,
+                  startedAt: 1,
+                  finishedAt: 2,
+                  results: [],
+                },
+              }
+            },
+          } as unknown as Response
+        }
+      }
+    }
+    throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
+  }) as unknown as typeof fetch
+
+  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } }
+  const form = {
+    getSnapshot: () => formSnapshot,
+    subscribe: () => () => {},
+  }
+  let view: ReturnType<typeof create> | undefined
+  try {
+    plugin.apply({
+      effect(install: () => () => void) { effects.push(install()) },
+      on: () => () => {},
+      get: () => undefined,
+      remote: {
+        pluginManager: {
+          listBundles: async (options: unknown) => {
+            assert.deepEqual(options, {})
+            return { ok: true, value: Object.values(bundleMeta) }
+          },
+        },
+        $on: () => () => {},
+      },
+      configForms: { get: () => form },
+      locale: {
+        bind: () => (key: string) => key,
+        resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
+        register: () => () => {},
+        subscribe: () => () => {},
+        getSnapshot: () => 'en',
+      },
+      slots: {
+        inject: (_slot: string, register: () => () => void) => register(),
+        registerFactory: () => () => {},
+        register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
+          slots.set(options.name, render)
+          return () => {}
+        },
+      },
+    })
+
+    const Panel = slots.get('plugins.bundle.config')!
+    await act(async () => {
+      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+
+    const switchFor = (collectionId: string) => {
+      const row = view!.root.find(node => node.props['data-atlas-dev-collection'] === collectionId)
+      return row.find(node => node.type === 'span' && node.props['data-atlas-dev-collection-switch'] !== undefined)
+    }
+    const target = {
+      getBoundingClientRect: () => ({ width: 66 }),
+      setPointerCapture: () => {},
+      hasPointerCapture: () => false,
+      releasePointerCapture: () => {},
+    }
+    const drag = async (collectionId: string, delta: number) => {
+      await act(async () => {
+        const control = switchFor(collectionId)
+        control.props.onPointerDown({ button: 0, pointerId: 1, clientX: 100, currentTarget: target })
+        control.props.onPointerMove({ clientX: 100 + delta, currentTarget: target })
+        control.props.onPointerUp({ clientX: 100 + delta, currentTarget: target })
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+
+    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'mixed')
+    assert.equal(switchFor(collectionB).props['data-atlas-dev-collection-switch'], 'mixed')
+
+    // Both partial collections can be dragged toward all on or all off.
+    await drag(collectionA, 30)
+    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'on')
+    await drag(collectionB, -30)
+    assert.equal(switchFor(collectionB).props['data-atlas-dev-collection-switch'], 'off')
+
+    const toggles = requests.filter(request => request.action === 'toggle')
+    assert.deepEqual(
+      toggles.map(request => [request.id, request.command]),
+      [[collectionA, 'on'], [collectionB, 'off']],
+    )
+
+    // A pointer click on the left half targets off without dragging.
+    await act(async () => {
+      const control = switchFor(collectionA)
+      control.props.onPointerDown({ button: 0, pointerId: 2, clientX: 20, currentTarget: target })
+      control.props.onPointerUp({ clientX: 20, currentTarget: target })
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    assert.equal(requests.filter(request => request.action === 'toggle').at(-1)?.command, 'off')
+    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'off')
+
+    // Explicit target buttons remain available for keyboard and screen-reader users.
+    const rightRow = view.root.find(node => node.props['data-atlas-dev-collection'] === collectionA)
+    const onTarget = rightRow.find(node => node.type === 'button' && node.props['data-atlas-dev-collection-target'] === 'on')
+    assert.equal(onTarget.props['aria-label'], 'collectionTurnOn')
+    await act(async () => {
+      onTarget.props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    assert.equal(requests.filter(request => request.action === 'toggle').at(-1)?.command, 'on')
+  } finally {
+    globalThis.fetch = originalFetch
+    if (view !== undefined) act(() => view!.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
+})
+
+test('creates a collection with exclusive bundle or row choices, shows prerequisites, saves and deletes', async () => {
+  const effects: Array<() => void> = []
+  const requests: Array<Record<string, unknown>> = []
+  const originalFetch = globalThis.fetch
+  const savedId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  let collections: Array<Record<string, unknown>> = []
+  const bundleMeta = [
+    {
+      name: '@scope/alpha',
+      meta: { title: 'Alpha' },
+      rows: [
+        { rowId: 'a', moduleName: '@scope/a', meta: { title: 'Row A' } },
+        { rowId: 'b', moduleName: '@scope/b', meta: { title: 'Row B' } },
+      ],
+    },
+    { name: '@scope/beta', meta: { title: 'Beta' }, rows: [] },
+  ]
+  const catalog = [
+    {
+      packageName: '@scope/alpha',
+      enabled: false,
+      rows: [
+        { rowId: 'a', moduleName: '@scope/a' },
+        { rowId: 'b', moduleName: '@scope/b' },
+      ],
+    },
+    { packageName: '@scope/beta', enabled: true, rows: [] },
+  ]
+
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    const path = String(url)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (path === LOCAL_DEV_ROUTE) {
+      requests.push({ path, ...body })
+      return {
+        status: 200,
+        async json() {
+          return { ok: true, value: { workspaceDir: '', workspaceDirValid: true, bundles: [] } }
+        },
+      } as unknown as Response
+    }
+    if (path === COLLECTIONS_ROUTE) {
+      requests.push({ path, ...body })
+      if (body.action === 'snapshot') {
+        return {
+          status: 200,
+          async json() { return { ok: true, value: { available: true, collections, catalog } } },
+        } as unknown as Response
+      }
+      if (body.action === 'save') {
+        const members = body.members as Array<{ kind: string; packageName: string; rowId?: string }>
+        const collection = {
+          id: savedId,
+          name: String(body.name).trim(),
+          revision: 1,
+          createdAt: 2,
+          state: 'mixed',
+          onCount: 1,
+          offCount: 1,
+          unavailableCount: 0,
+          blockedCount: 0,
+          members: members.map(member => ({
+            target: member,
+            status: member.kind === 'bundle' ? 'on' : 'off',
+          })),
+        }
+        collections = [collection]
+        return {
+          status: 200,
+          async json() { return { ok: true, value: { available: true, collections, catalog } } },
+        } as unknown as Response
+      }
+      if (body.action === 'delete') {
+        collections = []
+        return {
+          status: 200,
+          async json() { return { ok: true, value: { available: true, collections, catalog } } },
+        } as unknown as Response
+      }
+    }
+    throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
+  }) as unknown as typeof fetch
+
+  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
+  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } }
+  const form = {
+    getSnapshot: () => formSnapshot,
+    subscribe: () => () => {},
+  }
+  let view: ReturnType<typeof create> | undefined
+  try {
+    plugin.apply({
+      effect(install: () => () => void) { effects.push(install()) },
+      on: () => () => {},
+      get: () => undefined,
+      remote: {
+        pluginManager: {
+          listBundles: async () => ({ ok: true, value: bundleMeta }),
+        },
+        $on: () => () => {},
+      },
+      configForms: { get: () => form },
+      locale: {
+        bind: () => (key: string) => key,
+        resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
+        register: () => () => {},
+        subscribe: () => () => {},
+        getSnapshot: () => 'en',
+      },
+      slots: {
+        inject: (_slot: string, register: () => () => void) => register(),
+        registerFactory: () => () => {},
+        register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
+          slots.set(options.name, render)
+          return () => {}
+        },
+      },
+    })
+    const Panel = slots.get('plugins.bundle.config')!
+    await act(async () => {
+      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+
+    await act(async () => {
+      view!.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.onClick()
+    })
+
+    const nameInput = () => view!.root.find(node => node.type === 'input' && node.props.placeholder === 'collectionNamePlaceholder')
+    await act(async () => {
+      nameInput().props.onChange({ currentTarget: { value: '  Dev set  ' } })
+    })
+    const checkboxes = () => view!.root.findAll(node => node.type === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes().length, 4)
+
+    // Choosing the whole bundle hides that bundle's individual row choices.
+    await act(async () => {
+      checkboxes()[0]!.props.onChange({ currentTarget: { checked: true } })
+    })
+    assert.equal(checkboxes().length, 2)
+    await act(async () => {
+      checkboxes()[0]!.props.onChange({ currentTarget: { checked: false } })
+    })
+    assert.equal(checkboxes().length, 4)
+
+    // Choosing a row clears whole-bundle mode; beta is chosen as a whole bundle.
+    await act(async () => {
+      checkboxes()[1]!.props.onChange({ currentTarget: { checked: true } })
+      checkboxes()[3]!.props.onChange({ currentTarget: { checked: true } })
+    })
+    assert.ok(view!.root.findByProps({ 'data-atlas-dev-collection-prerequisites': '' }))
+
+    await act(async () => {
+      view!.root.findByProps({ 'data-atlas-dev-collection-save': '' }).props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const saveRequest = requests.find(request => request.action === 'save')!
+    assert.equal(saveRequest.name, 'Dev set')
+    assert.deepEqual(saveRequest.members, [
+      { kind: 'row', packageName: '@scope/alpha', rowId: 'a' },
+      { kind: 'bundle', packageName: '@scope/beta' },
+    ])
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length > 0, true)
+
+    // Deleting a collection is a separate confirmed action and does not touch plugins.
+    await act(async () => {
+      view!.root.findByProps({ 'data-atlas-dev-collection-edit': savedId }).props.onClick()
+    })
+    await act(async () => {
+      view!.root.findByProps({ 'data-atlas-dev-collection-delete': '' }).props.onClick()
+    })
+    await act(async () => {
+      view!.root.findByProps({ 'data-atlas-dev-collection-delete-confirm': '' }).props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const deleteRequest = requests.find(request => request.action === 'delete')!
+    assert.equal(deleteRequest.id, savedId)
+    assert.equal(deleteRequest.expectedRevision, 1)
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+    if (view !== undefined) act(() => view!.unmount())
     for (const dispose of effects.reverse()) dispose()
   }
 })

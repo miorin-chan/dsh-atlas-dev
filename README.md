@@ -17,6 +17,11 @@ and use **npm / Local** in this panel or at the top of any manageable plugin det
 For local aggregate bundles, use the member list or the top of a sub-plugin detail page
 to switch individual sub-plugins between local checkouts and bundled npm dependencies
 via managed overlays under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
+The same panel keeps named plugin collections.
+A collection can contain whole bundles or individual rows, and its three-state switch turns them
+on or off together: when it is partially on, drag it toward off or on.
+Turning on a row selects its bundle first.
+Collections are stored in the current profile's DSH Host storage; editing or deleting one does not change plugin state.
 It also observes host slot crashes, silent slot retirements, client module load or activation failures,
 and single-plugin attributed long animation frames: completely invisible while healthy,
 showing a bottom-right amber alert pill on hard faults and listing the affected slot

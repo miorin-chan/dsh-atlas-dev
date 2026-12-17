@@ -1,5 +1,11 @@
 # 版本日志
 
+## 未发布
+
+- 在开发面板新增“插件集合”：成员可同时使用整包和包内插件行，按 profile 保存，不写入源码目录或插件配置。
+- 提供可拖动的三段式集合开关，部分开启时可朝全关或全开方向操作；开启禁用包内的行成员时先选中所属包。
+- 批量通过 DSH 启停接口依次执行并逐项报告结果；当前 profile 的 Host 存储不可用时集合区保持只读且不影响来源切换。
+
 ## 0.1.1 — 2026-12-15
 
 - 兼容 DSH 0.3.0 的插件列表接口，并在本地覆盖目录过期时自动重建。
@@ -8,8 +14,8 @@
 
 - 从 `@miorin/dsh-atlas-atlas` 拆分为独立的开发者插件 `@miorin/dsh-atlas-dev`。
 - 支持切换 `@miorin/dsh-atlas-atlas`、聚合插件包及独立插件包在 npm 与本地工作区源码仓库之间的来源。
-- 切回 npm（`local → npm`）时按当前运行的 DSH 版本自动解析兼容的 `dsh-<版本线>` dist-tag 或 `engines.dsh` 目标版本
-  （遵循宿主配置的注册表列表），无匹配时回退至默认 `latest`。
+- 切回 npm（`local → npm`）时按当前运行的 DSH 版本自动解析兼容的 `dsh-<版本线>` dist-tag 或 `engines.dsh`
+  目标版本（遵循宿主配置的注册表列表），无匹配时回退至默认 `latest`。
 - 宿主路由统一依赖 `connection.fetch` 已鉴权的 owner 准入机制，兼容 DSH `0.2.3+` Cordis 4.2 运行时。
 - 支持上级聚合包处于本地模式时对单个子插件在本地检出与随包 npm 依赖间分别切换，
   并通过 `<profileDir>/dsh-atlas-local-dev/overlays/` 组装混合或全本地 overlay。

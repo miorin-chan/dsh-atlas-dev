@@ -7,8 +7,8 @@ Where the two conflict, this file wins.
 
 ## Scope
 
-This bundle provides local-development source switching between npm releases
-and local workspace checkouts for DSH plugins and aggregate bundles.
+This bundle provides local-development source switching between npm releases and local workspace checkouts
+for DSH plugins and aggregate bundles, plus profile-scoped named plugin collections with three-state batch enablement.
 It must remain independent of all Atlas aggregate bundles so it can switch them (including `@miorin/dsh-atlas-atlas`)
 without circular self-replacement.
 
@@ -27,6 +27,10 @@ without circular self-replacement.
 - [src/lib/local-dev-service.ts](src/lib/local-dev-service.ts)
   and [src/lib/overlay-builder.ts](src/lib/overlay-builder.ts) implement stateless local/npm switching
   and per-member overlay assembly under `<profileDir>/dsh-atlas-local-dev/overlays/`.
+- [src/lib/collection-types.ts](src/lib/collection-types.ts), [src/lib/collection-store.ts](src/lib/collection-store.ts)
+  and [src/lib/collection-service.ts](src/lib/collection-service.ts) implement collection validation,
+  the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
+  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and three-state switch.
 - Keep the plugin detail page short.
   Set `meta.title` and `meta.description` in `locale/*.json` for the DSH interface language.
   Use `meta.detail` in each locale (`docs/DETAIL.<lang>.md`) to explain first-run setup.
@@ -58,7 +62,13 @@ without circular self-replacement.
 ## Implementation
 
 - Keep DSH source and installed files intact; use supported plugin manager APIs (`pluginManager.listBundles`,
-  `inspect`, `installBundle`, `removeBundle`) and owner-admitted `connection.fetch` HTTP routes.
+  `listPlugins`, `setPluginEnabled`, `setBundleEnabled`, `inspect`, `installBundle`,
+  `removeBundle`) and owner-admitted `connection.fetch` HTTP routes.
+- Keep collection data in the profile-scoped `storageDomain` domain `atlas_dev_collections`;
+  never write it into source trees, plugin `Config`, `cordis.patch.yml` or browser storage.
+- Serialize collection mutations and source transitions through the shared `OperationGate`;
+  batch collection operations are made of independent native calls, so report partial results
+  and never claim transactional rollback.
 - Never write synthetic overlays into the user's source checkout;
   synthesize overlays only inside `<profileDir>/dsh-atlas-local-dev/overlays/`.
 - Always pass `PREK_HOME="${TMPDIR:?}/prek-dsh"` when committing inside the sandbox.
@@ -67,5 +77,5 @@ without circular self-replacement.
 
 - Follow the commands in [docs/README.md](docs/README.md#本地安装与开发检查).
 - From the workspace root, run `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`.
-- Verify both unit tests (`test/overlay-builder.test.mts`, `test/local-dev-service.test.mts`)
-  and client tests (`test/client.test.mts`).
+- Verify unit tests (`test/overlay-builder.test.mts`, `test/local-dev-service.test.mts`,
+  `test/collection-service.test.mts`, `test/collection-host.test.mts`) and client tests (`test/client.test.mts`).
