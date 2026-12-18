@@ -37,9 +37,49 @@ const testPrimitivesStub = {
     'data-button-size': size,
     ...rest,
   }, icon as never, children as never),
+  Checkbox: ({
+    label,
+    checked,
+    indeterminate,
+    disabled,
+    title,
+    className,
+    onChange,
+  }: {
+    label: string
+    checked: boolean
+    indeterminate?: boolean
+    disabled?: boolean
+    title?: string
+    className?: string
+    onChange: (next: boolean) => void
+  }) => createElement('input', {
+    type: 'checkbox',
+    className,
+    title,
+    checked,
+    disabled: Boolean(disabled),
+    'data-checkbox': label,
+    'aria-checked': indeterminate ? 'mixed' : checked,
+    onChange: (event: { target: { checked: boolean } }) => { onChange(event.target.checked) },
+  }),
   IconChevronRightOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevron-right', ...props }),
   IconChevronsUpDownOutlineMedium: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevrons-up-down', ...props }),
+  IconCloseOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'close', ...props }),
+  IconEditOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'edit', ...props }),
+  IconPlusOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'plus', ...props }),
   IconRightUpOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'right-up', ...props }),
+  IconSearchOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'search', ...props }),
+  Modal: ({
+    open,
+    title,
+    description,
+    className,
+    children,
+    footer,
+  }: Record<string, unknown>) => open
+    ? createElement('div', { role: 'dialog', className, 'data-modal-title': title }, description as never, children as never, footer as never)
+    : null,
   Input: ({
     className,
     ...rest
@@ -1503,153 +1543,49 @@ test('client pluginManager.listBundles falls back on legacy 0-arg gateway and to
   }
 })
 
-test('renders collections and drags a partially on three-state switch toward all on or all off', async () => {
+interface MountedCollections {
+  readonly view: ReturnType<typeof create>
+  readonly requests: Array<Record<string, unknown>>
+  close(): void
+}
+
+/** Mounts the config panel with the collections route answered by `answer`; `undefined` rejects a request. */
+async function mountCollectionsPanel(
+  bundleMeta: readonly Record<string, unknown>[],
+  answer: (body: Record<string, unknown>) => unknown,
+): Promise<MountedCollections> {
   const effects: Array<() => void> = []
   const requests: Array<Record<string, unknown>> = []
   const originalFetch = globalThis.fetch
-  const collectionA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-  const collectionB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-  const bundleMeta: Record<string, Record<string, unknown>> = {
-    '@scope/a': { name: '@scope/a', meta: { title: 'Alpha' }, rows: [] },
-    '@scope/b': { name: '@scope/b', meta: { title: 'Beta' }, rows: [] },
-    '@scope/c': { name: '@scope/c', meta: { title: 'Gamma' }, rows: [] },
-    '@scope/d': { name: '@scope/d', meta: { title: 'Delta' }, rows: [] },
-  }
-  const collectionView = (id: string, name: string, a: { on: boolean }, b: { on: boolean }) => ({
-    id,
-    name,
-    revision: 1,
-    createdAt: 1,
-    state: a.on && b.on ? 'on' : !a.on && !b.on ? 'off' : 'mixed',
-    onCount: Number(a.on) + Number(b.on),
-    offCount: Number(!a.on) + Number(!b.on),
-    unavailableCount: 0,
-    blockedCount: 0,
-    members: [
-      { target: { kind: 'bundle', packageName: '@scope/a' }, status: a.on ? 'on' : 'off' },
-      { target: { kind: 'bundle', packageName: '@scope/b' }, status: b.on ? 'on' : 'off' },
-    ],
-  })
-  const state = {
-    a: { on: true },
-    b: { on: false },
-    c: { on: true },
-    d: { on: false },
-  }
-  let applicationTick = 0
-  const snapshot = () => ({
-    available: true,
-    collections: [
-      collectionView(collectionA, 'Right', state.a, state.b),
-      collectionView(collectionB, 'Left', state.c, state.d),
-    ],
-    catalog: [
-      { packageName: '@scope/a', enabled: true, rows: [] },
-      { packageName: '@scope/b', enabled: false, rows: [] },
-      { packageName: '@scope/c', enabled: true, rows: [] },
-      { packageName: '@scope/d', enabled: false, rows: [] },
-    ],
-  })
-
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     const path = String(url)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    if (path === LOCAL_DEV_ROUTE) {
-      requests.push({ path, ...body })
-      return {
-        status: 200,
-        async json() {
-          return {
-            ok: true,
-            value: { workspaceDir: '', workspaceDirValid: true, bundles: [] },
-          }
-        },
-      } as unknown as Response
-    }
-    if (path === COLLECTIONS_ROUTE) {
-      requests.push({ path, ...body })
-      if (body.action === 'snapshot') {
-        return { status: 200, async json() { return { ok: true, value: snapshot() } } } as unknown as Response
-      }
-      if (body.action === 'operation') {
-        return { status: 200, async json() { return { ok: true, value: null } } } as unknown as Response
-      }
-      if (body.action === 'toggle') {
-        applicationTick += 1
-        const command = body.command as 'on' | 'off'
-        if (body.id === collectionA) {
-          state.a.on = command === 'on'
-          state.b.on = command === 'on'
-          return {
-            status: 200,
-            async json() {
-              return {
-                ok: true,
-                value: {
-                  id: `operation-${applicationTick}`,
-                  collectionId: collectionA,
-                  collectionName: 'Right',
-                  command,
-                  state: 'done',
-                  failed: false,
-                  startedAt: 1,
-                  finishedAt: 2,
-                  results: [],
-                },
-              }
-            },
-          } as unknown as Response
-        }
-        if (body.id === collectionB) {
-          state.c.on = command === 'on'
-          state.d.on = command === 'on'
-          return {
-            status: 200,
-            async json() {
-              return {
-                ok: true,
-                value: {
-                  id: `operation-${applicationTick}`,
-                  collectionId: collectionB,
-                  collectionName: 'Left',
-                  command,
-                  state: 'done',
-                  failed: false,
-                  startedAt: 1,
-                  finishedAt: 2,
-                  results: [],
-                },
-              }
-            },
-          } as unknown as Response
-        }
-      }
-    }
-    throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
+    requests.push({ path, ...body })
+    const value = path === LOCAL_DEV_ROUTE
+      ? { workspaceDir: '', workspaceDirValid: true, bundles: [] }
+      : path === COLLECTIONS_ROUTE ? await answer(body) : undefined
+    if (value === undefined) throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
+    return { status: 200, async json() { return { ok: true, value } } } as unknown as Response
   }) as unknown as typeof fetch
 
   const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
   const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } }
-  const form = {
-    getSnapshot: () => formSnapshot,
-    subscribe: () => () => {},
-  }
   let view: ReturnType<typeof create> | undefined
+  const close = () => {
+    globalThis.fetch = originalFetch
+    if (view !== undefined) act(() => view!.unmount())
+    for (const dispose of effects.reverse()) dispose()
+  }
   try {
     plugin.apply({
       effect(install: () => () => void) { effects.push(install()) },
       on: () => () => {},
       get: () => undefined,
       remote: {
-        pluginManager: {
-          listBundles: async (options: unknown) => {
-            assert.deepEqual(options, {})
-            return { ok: true, value: Object.values(bundleMeta) }
-          },
-        },
+        pluginManager: { listBundles: async () => ({ ok: true, value: bundleMeta }) },
         $on: () => () => {},
       },
-      configForms: { get: () => form },
+      configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
       locale: {
         bind: () => (key: string) => key,
         resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
@@ -1666,79 +1602,257 @@ test('renders collections and drags a partially on three-state switch toward all
         },
       },
     })
-
     const Panel = slots.get('plugins.bundle.config')!
     await act(async () => {
       view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
       await new Promise(resolve => setTimeout(resolve, 10))
     })
+  } catch (error) {
+    close()
+    throw error
+  }
+  return { view: view!, requests, close }
+}
 
-    const switchFor = (collectionId: string) => {
-      const row = view!.root.find(node => node.props['data-atlas-dev-collection'] === collectionId)
-      return row.find(node => node.type === 'span' && node.props['data-atlas-dev-collection-switch'] !== undefined)
+function settle(ms = 20): Promise<void> {
+  return act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+}
+
+test('three-state collection switch follows clicks, drags and keys, stays focusable while pending, and lists unfinished results', async () => {
+  const MIXED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const PAIR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const LEFT = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const OFF = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const EMPTY = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const members: Record<string, readonly string[]> = {
+    [MIXED]: ['@scope/a', '@scope/b'],
+    [PAIR]: ['@scope/e', '@scope/f'],
+    [LEFT]: ['@scope/g', '@scope/h'],
+    [OFF]: ['@scope/c', '@scope/d'],
+    [EMPTY]: [],
+  }
+  const names: Record<string, string> = { [MIXED]: 'Mixed', [PAIR]: 'Pair', [LEFT]: 'Left', [OFF]: 'Off', [EMPTY]: 'Empty' }
+  const packages = Object.values(members).flat()
+  const enabled: Record<string, boolean> = Object.fromEntries(packages.map(packageName => [packageName, false]))
+  enabled['@scope/a'] = true
+  enabled['@scope/e'] = true
+  enabled['@scope/g'] = true
+  const failing = new Set<string>()
+  const collectionView = (id: string) => {
+    const statuses = members[id]!.map(packageName => ({
+      target: { kind: 'bundle', packageName },
+      status: enabled[packageName] ? 'on' : 'off',
+    }))
+    const onCount = statuses.filter(member => member.status === 'on').length
+    const offCount = statuses.length - onCount
+    return {
+      id,
+      name: names[id],
+      revision: 1,
+      createdAt: 1,
+      state: statuses.length === 0 ? 'empty' : offCount === 0 ? 'on' : onCount === 0 ? 'off' : 'mixed',
+      onCount,
+      offCount,
+      unavailableCount: 0,
+      blockedCount: 0,
+      members: statuses,
     }
-    const target = {
-      getBoundingClientRect: () => ({ width: 66 }),
+  }
+  // A problem that finished before this visit is not this panel's to report.
+  let hostOperation: Record<string, unknown> | null = {
+    id: 'operation-earlier',
+    collectionId: OFF,
+    collectionName: 'Off',
+    command: 'on',
+    state: 'done',
+    failed: false,
+    startedAt: 0,
+    finishedAt: 1,
+    results: [{ target: { kind: 'bundle', packageName: '@scope/c' }, role: 'member', outcome: 'failed', errorCode: 'earlier' }],
+  }
+  let tick = 0
+  let hold: Promise<void> | undefined
+  let runInBackground = false
+  let finishRunning: (() => void) | undefined
+
+  const { view, requests, close } = await mountCollectionsPanel(
+    packages.map(packageName => ({ name: packageName, meta: { title: packageName.slice('@scope/'.length).toUpperCase() }, rows: [] })),
+    async (body) => {
+      if (body.action === 'snapshot') {
+        return {
+          available: true,
+          collections: Object.keys(members).map(collectionView),
+          catalog: packages.map(packageName => ({ packageName, enabled: enabled[packageName], rows: [] })),
+          ...(hostOperation !== null ? { operation: hostOperation } : {}),
+        }
+      }
+      if (body.action === 'operation') {
+        finishRunning?.()
+        finishRunning = undefined
+        return hostOperation
+      }
+      if (body.action !== 'toggle') return undefined
+      await hold
+      tick += 1
+      const id = String(body.id)
+      const command = body.command as 'on' | 'off'
+      const results = members[id]!.map(packageName => ({
+        target: { kind: 'bundle', packageName },
+        role: 'member',
+        outcome: failing.has(packageName) ? 'failed' : 'applied',
+        ...(failing.has(packageName) ? { errorCode: 'install-failed' } : {}),
+      }))
+      const base = { id: `operation-${tick}`, collectionId: id, collectionName: names[id], command, failed: false, startedAt: tick }
+      const done = { ...base, state: 'done', finishedAt: tick, results }
+      const apply = () => {
+        for (const packageName of members[id]!) {
+          if (!failing.has(packageName)) enabled[packageName] = command === 'on'
+        }
+        hostOperation = done
+      }
+      if (!runInBackground) {
+        apply()
+        return done
+      }
+      finishRunning = apply
+      hostOperation = {
+        ...base,
+        state: 'running',
+        results: results.map(result => ({ target: result.target, role: result.role, outcome: 'pending' })),
+      }
+      return hostOperation
+    },
+  )
+
+  try {
+    const row = (id: string) => view.root.find(node => node.props['data-atlas-dev-collection'] === id)
+    const switchFor = (id: string) => row(id).find(node => node.type === 'button' && node.props['data-atlas-dev-collection-switch'] !== undefined)
+    const toggles = () => requests.filter(request => request.action === 'toggle').map(request => [request.id, request.command])
+    const issueBlocks = () => view.root.findAll(node => node.type === 'div' && node.props['data-atlas-dev-collection-operation'] !== undefined)
+    const element = {
+      getBoundingClientRect: () => ({ left: 0, width: 52 }),
       setPointerCapture: () => {},
-      hasPointerCapture: () => false,
+      hasPointerCapture: () => true,
       releasePointerCapture: () => {},
     }
-    const drag = async (collectionId: string, delta: number) => {
+    const drag = async (id: string, deltaX: number, timeStamp: number) => {
       await act(async () => {
-        const control = switchFor(collectionId)
-        control.props.onPointerDown({ button: 0, pointerId: 1, clientX: 100, currentTarget: target })
-        control.props.onPointerMove({ clientX: 100 + delta, currentTarget: target })
-        control.props.onPointerUp({ clientX: 100 + delta, currentTarget: target })
+        const control = switchFor(id)
+        control.props.onPointerDown({ button: 0, pointerId: 1, clientX: 100, currentTarget: element })
+        control.props.onPointerMove({ clientX: 100 + deltaX, currentTarget: element })
+        control.props.onPointerUp({ clientX: 100 + deltaX, timeStamp, currentTarget: element })
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const click = async (id: string, clientX: number, timeStamp: number, detail = 1) => {
+      await act(async () => {
+        switchFor(id).props.onClick({ clientX, detail, timeStamp, currentTarget: element })
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const key = async (id: string, name: string) => {
+      await act(async () => {
+        switchFor(id).props.onKeyDown({ key: name, preventDefault: () => {} })
         await new Promise(resolve => setTimeout(resolve, 20))
       })
     }
 
-    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'mixed')
-    assert.equal(switchFor(collectionB).props['data-atlas-dev-collection-switch'], 'mixed')
+    // One checkbox-semantics control per collection, with the partial state exposed as `mixed`.
+    assert.equal(switchFor(MIXED).props.role, 'checkbox')
+    assert.equal(switchFor(MIXED).props['aria-checked'], 'mixed')
+    assert.equal(switchFor(MIXED).props['data-state'], 'mixed')
+    assert.equal(switchFor(OFF).props['aria-checked'], false)
+    assert.equal(switchFor(EMPTY).props.disabled, true)
+    assert.match(textContent(row(MIXED)), /1\/2/)
+    assert.equal(issueBlocks().length, 0)
 
-    // Both partial collections can be dragged toward all on or all off.
-    await drag(collectionA, 30)
-    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'on')
-    await drag(collectionB, -30)
-    assert.equal(switchFor(collectionB).props['data-atlas-dev-collection-switch'], 'off')
+    // Gestures that do not reach a new end change nothing.
+    await drag(MIXED, 4, 100)
+    await drag(OFF, -20, 100)
+    await drag(OFF, 7, 100)
+    await key(OFF, 'ArrowLeft')
+    await click(EMPTY, 40, 100)
+    await key(EMPTY, 'ArrowRight')
+    assert.deepEqual(toggles(), [])
 
-    const toggles = requests.filter(request => request.action === 'toggle')
+    // From the middle a deliberate pull and a click both follow their side.
+    await drag(MIXED, -10, 500)
+    await click(PAIR, 40, 500)
+    await click(LEFT, 10, 500)
+    assert.deepEqual(toggles(), [[MIXED, 'off'], [PAIR, 'on'], [LEFT, 'off']])
+    assert.equal(switchFor(MIXED).props['aria-checked'], false)
+    assert.equal(switchFor(PAIR).props['aria-checked'], true)
+
+    // The click that trails a drag belongs to it; once the window passes, the next click counts.
+    await drag(MIXED, 20, 1000)
+    await click(MIXED, 10, 1100)
+    await drag(PAIR, -20, 2000)
+    await click(PAIR, 40, 2400)
+    assert.deepEqual(toggles().slice(3), [[MIXED, 'on'], [PAIR, 'off'], [PAIR, 'on']])
+
+    // While a request is in flight its switch keeps focus and shows the target; the rest lock.
+    let release!: () => void
+    hold = new Promise(resolve => { release = resolve })
+    await key(PAIR, 'ArrowLeft')
+    assert.equal(switchFor(PAIR).props.disabled, false)
+    assert.equal(switchFor(PAIR).props['aria-disabled'], true)
+    assert.equal(switchFor(PAIR).props['aria-busy'], true)
+    assert.equal(switchFor(PAIR).props['data-state'], 'off')
+    assert.equal(switchFor(PAIR).props['data-pending'], '')
+    assert.equal(switchFor(LEFT).props.disabled, true)
+    assert.equal(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.disabled, true)
+    await key(PAIR, 'ArrowRight')
+    release()
+    hold = undefined
+    await settle()
+    assert.deepEqual(toggles().slice(6), [[PAIR, 'off']])
+    assert.equal(switchFor(PAIR).props['aria-disabled'], undefined)
+    assert.equal(switchFor(PAIR).props['data-pending'], undefined)
+    assert.equal(switchFor(PAIR).props['data-state'], 'off')
+
+    // Space and Enter arrive as a click with no pointer detail; Home and End pick an end.
+    await click(PAIR, 0, 5000, 0)
+    await key(LEFT, 'End')
+    await key(LEFT, 'Home')
+    assert.deepEqual(toggles().slice(7), [[PAIR, 'on'], [LEFT, 'on'], [LEFT, 'off']])
+
+    // A batch that runs in the background reports progress, then lists only what it left undone.
+    failing.add('@scope/d')
+    runInBackground = true
+    await key(OFF, 'ArrowRight')
+    assert.match(textContent(row(OFF)), /collectionRunningOn/)
+    assert.ok(row(OFF).findAll(node => node.props['data-state-dot'] === 'ongoing').length > 0)
+    await settle(400)
+    runInBackground = false
+    assert.equal(row(OFF).props['data-atlas-dev-collection-state'], 'mixed')
+    const [issues] = issueBlocks()
+    assert.equal(issues?.props['data-atlas-dev-collection-operation'], `operation-${tick}`)
     assert.deepEqual(
-      toggles.map(request => [request.id, request.command]),
-      [[collectionA, 'on'], [collectionB, 'off']],
+      issues!.findAll(node => node.type === 'li').map(node => node.props['data-atlas-dev-collection-result']),
+      ['failed'],
     )
+    assert.match(textContent(issues!), /install-failed/)
 
-    // A pointer click on the left half targets off without dragging.
+    // Retry repeats the same command; dismissing hides the report without touching plugins.
     await act(async () => {
-      const control = switchFor(collectionA)
-      control.props.onPointerDown({ button: 0, pointerId: 2, clientX: 20, currentTarget: target })
-      control.props.onPointerUp({ clientX: 20, currentTarget: target })
+      row(OFF).findByProps({ 'data-atlas-dev-collection-retry': '' }).props.onClick()
       await new Promise(resolve => setTimeout(resolve, 20))
     })
-    assert.equal(requests.filter(request => request.action === 'toggle').at(-1)?.command, 'off')
-    assert.equal(switchFor(collectionA).props['data-atlas-dev-collection-switch'], 'off')
-
-    // Explicit target buttons remain available for keyboard and screen-reader users.
-    const rightRow = view.root.find(node => node.props['data-atlas-dev-collection'] === collectionA)
-    const onTarget = rightRow.find(node => node.type === 'button' && node.props['data-atlas-dev-collection-target'] === 'on')
-    assert.equal(onTarget.props['aria-label'], 'collectionTurnOn')
+    assert.deepEqual(toggles().at(-1), [OFF, 'on'])
+    assert.equal(issueBlocks()[0]?.props['data-atlas-dev-collection-operation'], `operation-${tick}`)
+    const before = toggles().length
     await act(async () => {
-      onTarget.props.onClick()
-      await new Promise(resolve => setTimeout(resolve, 20))
+      row(OFF).findByProps({ 'data-atlas-dev-collection-dismiss': '' }).props.onClick()
     })
-    assert.equal(requests.filter(request => request.action === 'toggle').at(-1)?.command, 'on')
+    assert.equal(issueBlocks().length, 0)
+    assert.equal(toggles().length, before)
   } finally {
-    globalThis.fetch = originalFetch
-    if (view !== undefined) act(() => view!.unmount())
-    for (const dispose of effects.reverse()) dispose()
+    close()
   }
 })
 
-test('creates a collection with exclusive bundle or row choices, shows prerequisites, saves and deletes', async () => {
-  const effects: Array<() => void> = []
-  const requests: Array<Record<string, unknown>> = []
-  const originalFetch = globalThis.fetch
-  const savedId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+test('edits a collection with exclusive bundle or row choices, search, prerequisites, a confirmed delete', async () => {
+  const savedId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
   let collections: Array<Record<string, unknown>> = []
   const bundleMeta = [
     {
@@ -1750,6 +1864,7 @@ test('creates a collection with exclusive bundle or row choices, shows prerequis
       ],
     },
     { name: '@scope/beta', meta: { title: 'Beta' }, rows: [] },
+    { name: '@scope/self', meta: { title: 'Self' }, rows: [] },
   ]
   const catalog = [
     {
@@ -1761,161 +1876,148 @@ test('creates a collection with exclusive bundle or row choices, shows prerequis
       ],
     },
     { packageName: '@scope/beta', enabled: true, rows: [] },
+    { packageName: '@scope/self', enabled: true, blocked: 'self', rows: [] },
   ]
-
-  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-    const path = String(url)
-    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    if (path === LOCAL_DEV_ROUTE) {
-      requests.push({ path, ...body })
-      return {
-        status: 200,
-        async json() {
-          return { ok: true, value: { workspaceDir: '', workspaceDirValid: true, bundles: [] } }
-        },
-      } as unknown as Response
+  const snapshot = () => ({ available: true, collections, catalog })
+  const { view, requests, close } = await mountCollectionsPanel(bundleMeta, (body) => {
+    if (body.action === 'snapshot') return snapshot()
+    if (body.action === 'save') {
+      const members = body.members as Array<{ kind: string; packageName: string; rowId?: string }>
+      collections = [{
+        id: savedId,
+        name: String(body.name),
+        revision: 1,
+        createdAt: 2,
+        state: 'mixed',
+        onCount: 1,
+        offCount: 1,
+        unavailableCount: 0,
+        blockedCount: 0,
+        members: members.map(member => ({ target: member, status: member.kind === 'bundle' ? 'on' : 'off' })),
+      }]
+      return snapshot()
     }
-    if (path === COLLECTIONS_ROUTE) {
-      requests.push({ path, ...body })
-      if (body.action === 'snapshot') {
-        return {
-          status: 200,
-          async json() { return { ok: true, value: { available: true, collections, catalog } } },
-        } as unknown as Response
-      }
-      if (body.action === 'save') {
-        const members = body.members as Array<{ kind: string; packageName: string; rowId?: string }>
-        const collection = {
-          id: savedId,
-          name: String(body.name).trim(),
-          revision: 1,
-          createdAt: 2,
-          state: 'mixed',
-          onCount: 1,
-          offCount: 1,
-          unavailableCount: 0,
-          blockedCount: 0,
-          members: members.map(member => ({
-            target: member,
-            status: member.kind === 'bundle' ? 'on' : 'off',
-          })),
-        }
-        collections = [collection]
-        return {
-          status: 200,
-          async json() { return { ok: true, value: { available: true, collections, catalog } } },
-        } as unknown as Response
-      }
-      if (body.action === 'delete') {
-        collections = []
-        return {
-          status: 200,
-          async json() { return { ok: true, value: { available: true, collections, catalog } } },
-        } as unknown as Response
-      }
+    if (body.action === 'delete') {
+      collections = []
+      return snapshot()
     }
-    throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
-  }) as unknown as typeof fetch
+    return undefined
+  })
 
-  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } }
-  const form = {
-    getSnapshot: () => formSnapshot,
-    subscribe: () => () => {},
-  }
-  let view: ReturnType<typeof create> | undefined
   try {
-    plugin.apply({
-      effect(install: () => () => void) { effects.push(install()) },
-      on: () => () => {},
-      get: () => undefined,
-      remote: {
-        pluginManager: {
-          listBundles: async () => ({ ok: true, value: bundleMeta }),
-        },
-        $on: () => () => {},
-      },
-      configForms: { get: () => form },
-      locale: {
-        bind: () => (key: string) => key,
-        resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
-        register: () => () => {},
-        subscribe: () => () => {},
-        getSnapshot: () => 'en',
-      },
-      slots: {
-        inject: (_slot: string, register: () => () => void) => register(),
-        registerFactory: () => () => {},
-        register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
-          slots.set(options.name, render)
-          return () => {}
-        },
-      },
-    })
-    const Panel = slots.get('plugins.bundle.config')!
-    await act(async () => {
-      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
+    const dialog = (title: string) => view.root.findAll(node => node.props.role === 'dialog' && node.props['data-modal-title'] === title)
+    const box = (label: string) => view.root.find(node => node.type === 'input' && node.props['data-checkbox'] === label)
+    const check = async (label: string, checked: boolean) => {
+      await act(async () => { box(label).props.onChange({ target: { checked } }) })
+    }
+    const pressed = async (props: Record<string, string>) => {
+      await act(async () => {
+        view.root.findByProps(props).props.onClick()
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const input = (placeholder: string) => view.root.find(node => node.type === 'input' && node.props.placeholder === placeholder)
+    const type = async (placeholder: string, value: string) => {
+      await act(async () => { input(placeholder).props.onChange({ currentTarget: { value } }) })
+    }
+    const listed = () => view.root.findAll(node => node.type === 'li' && node.props['data-atlas-dev-collection-package'] !== undefined)
+      .map(node => node.props['data-atlas-dev-collection-package'])
+    const rowItems = () => view.root.findAll(node => node.type === 'li' && node.props['data-atlas-dev-collection-row'] !== undefined)
+    const prerequisites = () => view.root.findAll(node => node.props['data-atlas-dev-collection-prerequisites'] !== undefined)
+    const selectedCount = () => view.root.findAll(node => node.props['data-atlas-dev-collection-selected'] !== undefined)
+      .map(node => node.props['data-atlas-dev-collection-selected'])
 
-    await act(async () => {
-      view!.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.onClick()
-    })
+    await pressed({ 'data-atlas-dev-collection-new': '' })
+    assert.equal(dialog('collectionNew').length, 1)
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection-delete'] !== undefined).length, 0)
 
-    const nameInput = () => view!.root.find(node => node.type === 'input' && node.props.placeholder === 'collectionNamePlaceholder')
-    await act(async () => {
-      nameInput().props.onChange({ currentTarget: { value: '  Dev set  ' } })
-    })
-    const checkboxes = () => view!.root.findAll(node => node.type === 'input' && node.props.type === 'checkbox')
-    assert.equal(checkboxes().length, 4)
+    // Blocked bundles are not offered; only a bundle with several rows can be opened.
+    assert.deepEqual(listed(), ['@scope/alpha', '@scope/beta'])
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection-rows'] === '@scope/beta').length, 0)
+    assert.equal(rowItems().length, 0)
+    await pressed({ 'data-atlas-dev-collection-rows': '@scope/alpha' })
+    assert.equal(rowItems().length, 2)
 
-    // Choosing the whole bundle hides that bundle's individual row choices.
-    await act(async () => {
-      checkboxes()[0]!.props.onChange({ currentTarget: { checked: true } })
-    })
-    assert.equal(checkboxes().length, 2)
-    await act(async () => {
-      checkboxes()[0]!.props.onChange({ currentTarget: { checked: false } })
-    })
-    assert.equal(checkboxes().length, 4)
+    // The whole bundle covers its rows, which show as chosen and cannot be picked on their own.
+    await check('Alpha', true)
+    assert.equal(box('Row A').props.checked, true)
+    assert.equal(box('Row A').props.disabled, true)
+    assert.equal(box('Row A').props.title, 'collectionRowInBundle')
+    assert.deepEqual(selectedCount(), [1])
+    assert.equal(prerequisites().length, 0)
+    await check('Alpha', false)
+    assert.equal(box('Row A').props.disabled, false)
+    assert.deepEqual(selectedCount(), [])
 
-    // Choosing a row clears whole-bundle mode; beta is chosen as a whole bundle.
-    await act(async () => {
-      checkboxes()[1]!.props.onChange({ currentTarget: { checked: true } })
-      checkboxes()[3]!.props.onChange({ currentTarget: { checked: true } })
-    })
-    assert.ok(view!.root.findByProps({ 'data-atlas-dev-collection-prerequisites': '' }))
+    // A single row of a disabled bundle marks the bundle partial and names it as a prerequisite.
+    await check('Row A', true)
+    assert.equal(box('Alpha').props['aria-checked'], 'mixed')
+    assert.equal(prerequisites().length, 1)
+    await check('Beta', true)
+    assert.deepEqual(selectedCount(), [2])
 
-    await act(async () => {
-      view!.root.findByProps({ 'data-atlas-dev-collection-save': '' }).props.onClick()
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
+    // Choosing the whole bundle afterwards replaces its rows; a row chosen again stands alone.
+    await check('Alpha', true)
+    assert.deepEqual(selectedCount(), [2])
+    assert.equal(prerequisites().length, 0)
+    await check('Alpha', false)
+    await check('Row A', true)
+    assert.deepEqual(selectedCount(), [2])
+
+    // Search narrows to matching packages or rows and opens a package whose rows matched.
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-rows': '@scope/alpha' }).props.onClick() })
+    assert.equal(rowItems().length, 0)
+    await type('collectionSearch', 'row b')
+    assert.deepEqual(listed(), ['@scope/alpha'])
+    assert.deepEqual(rowItems().map(node => node.props['data-atlas-dev-collection-row']), ['@scope/alpha#b'])
+    await type('collectionSearch', 'zzz')
+    assert.deepEqual(listed(), [])
+    assert.match(textContent(dialog('collectionNew')[0]!), /collectionNoMatches/)
+    await type('collectionSearch', '')
+
+    // A blank name is refused before any request.
+    await type('collectionNamePlaceholder', '   ')
+    await pressed({ 'data-atlas-dev-collection-save': '' })
+    assert.equal(requests.filter(request => request.action === 'save').length, 0)
+    assert.match(textContent(dialog('collectionNew')[0]!), /collectionNameRequired/)
+
+    await type('collectionNamePlaceholder', '  Dev set  ')
+    await pressed({ 'data-atlas-dev-collection-save': '' })
     const saveRequest = requests.find(request => request.action === 'save')!
     assert.equal(saveRequest.name, 'Dev set')
     assert.deepEqual(saveRequest.members, [
-      { kind: 'row', packageName: '@scope/alpha', rowId: 'a' },
       { kind: 'bundle', packageName: '@scope/beta' },
+      { kind: 'row', packageName: '@scope/alpha', rowId: 'a' },
     ])
-    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length > 0, true)
+    assert.equal(dialog('collectionNew').length, 0)
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 1)
 
-    // Deleting a collection is a separate confirmed action and does not touch plugins.
+    // Editing reopens the saved choice; a row member opens its package.
+    await pressed({ 'data-atlas-dev-collection-edit': savedId })
+    assert.equal(dialog('collectionEditTitle').length, 1)
+    assert.equal(input('collectionNamePlaceholder').props.value, 'Dev set')
+    assert.deepEqual(selectedCount(), [2])
+    assert.equal(box('Row A').props.checked, true)
+
+    // Deleting asks first; cancelling the confirmation keeps the collection.
+    await pressed({ 'data-atlas-dev-collection-delete': '' })
+    const confirm = dialog('collectionDeleteTitle')
+    assert.equal(confirm.length, 1)
     await act(async () => {
-      view!.root.findByProps({ 'data-atlas-dev-collection-edit': savedId }).props.onClick()
+      confirm[0]!.find(node => node.type === 'button' && textContent(node) === 'collectionCancel').props.onClick()
     })
-    await act(async () => {
-      view!.root.findByProps({ 'data-atlas-dev-collection-delete': '' }).props.onClick()
-    })
-    await act(async () => {
-      view!.root.findByProps({ 'data-atlas-dev-collection-delete-confirm': '' }).props.onClick()
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
+    assert.equal(dialog('collectionDeleteTitle').length, 0)
+    assert.equal(requests.filter(request => request.action === 'delete').length, 0)
+
+    await pressed({ 'data-atlas-dev-collection-delete': '' })
+    await pressed({ 'data-atlas-dev-collection-delete-confirm': '' })
     const deleteRequest = requests.find(request => request.action === 'delete')!
     assert.equal(deleteRequest.id, savedId)
     assert.equal(deleteRequest.expectedRevision, 1)
+    assert.equal(dialog('collectionEditTitle').length, 0)
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 0)
+    assert.equal(requests.filter(request => request.action === 'toggle').length, 0)
   } finally {
-    globalThis.fetch = originalFetch
-    if (view !== undefined) act(() => view!.unmount())
-    for (const dispose of effects.reverse()) dispose()
+    close()
   }
 })

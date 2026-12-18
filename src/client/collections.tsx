@@ -1,20 +1,36 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
-import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  Button,
+  Checkbox,
+  IconChevronRightOutlineRegular,
+  IconCloseOutlineRegular,
+  IconEditOutlineRegular,
+  IconPlusOutlineRegular,
+  IconSearchOutlineRegular,
+  Input,
+  Modal,
+  PluginArtworkDefault,
+  PluginArtworkSubagent,
+  StateDot,
+  Tooltip,
+  type StateDotState,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   useCallback,
   useEffect,
   useId,
   useRef,
   useState,
-  type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
   assertCollectionMembers,
   normalizeCollectionName,
   targetKey,
   type CollectionBlockReason,
+  type CollectionCatalogBundle,
   type CollectionCommand,
+  type CollectionMemberView,
+  type CollectionOperation,
   type CollectionOperationResult,
   type CollectionsErrorCode,
   type CollectionsSnapshot,
@@ -22,8 +38,7 @@ import {
   type CollectionTarget,
   type CollectionView,
 } from '../lib/collection-types.js'
-import type { DevLabelKey } from './labels.js'
-import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
+import { CollectionSwitch } from './collection-switch.js'
 import {
   deleteCollection,
   fetchCollectionOperation,
@@ -31,15 +46,8 @@ import {
   saveCollection,
   toggleCollection,
 } from './collections-api.js'
-
-interface EditorDraft {
-  readonly mode: 'new' | 'edit'
-  readonly id?: string
-  readonly expectedRevision?: number
-  readonly name: string
-  readonly search: string
-  readonly selected: ReadonlyMap<string, CollectionTarget>
-}
+import type { DevLabelKey } from './labels.js'
+import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
 
 interface PluginsCollectionsProps {
   readonly t: TranslateFn
@@ -52,6 +60,30 @@ interface PluginsCollectionsProps {
   readonly onChanged: () => void
 }
 
+/** Display text and artwork for a collection member, resolved from the installed bundle list. */
+interface TargetDisplay {
+  readonly title: string
+  /** The bundle a row member belongs to; absent for whole-bundle members. */
+  readonly parent?: string
+  readonly icon?: string
+}
+
+type DisplayResolver = (target: CollectionTarget) => TargetDisplay
+
+/** A command the panel sent and is still waiting to see reflected in the snapshot. */
+interface PendingToggle {
+  readonly collectionId: string
+  readonly command: CollectionCommand
+  /** The Host operation that accepted the command, once the toggle request returns. */
+  readonly operationId?: string
+}
+
+type EditorRequest =
+  | { readonly mode: 'new' }
+  | { readonly mode: 'edit'; readonly collection: CollectionView }
+
+const OK_OUTCOMES = new Set<CollectionOperationResult['outcome']>(['applied', 'unchanged', 'pending'])
+
 function collectionStateLabel(state: CollectionState, t: TranslateFn): string {
   switch (state) {
     case 'on': return t('collectionStateOn')
@@ -61,16 +93,26 @@ function collectionStateLabel(state: CollectionState, t: TranslateFn): string {
   }
 }
 
-function resultOutcomeLabel(result: CollectionOperationResult, t: TranslateFn): string {
+function switchHint(state: CollectionState, t: TranslateFn): string {
+  switch (state) {
+    case 'on': return t('collectionSwitchHintOn')
+    case 'off': return t('collectionSwitchHintOff')
+    case 'mixed': return t('collectionSwitchHintMixed')
+    case 'empty': return t('collectionStateEmpty')
+  }
+}
+
+function outcomeLabel(result: CollectionOperationResult, t: TranslateFn): string {
   switch (result.outcome) {
-    case 'pending': return t('collectionOutcomePending')
-    case 'applied': return t('collectionOutcomeApplied')
-    case 'unchanged': return t('collectionOutcomeUnchanged')
     case 'skipped': return t('collectionOutcomeSkipped')
     case 'failed': return t('collectionOutcomeFailed')
     case 'overridden': return t('collectionOutcomeOverridden')
     case 'restart-required': return t('collectionOutcomeRestart')
     case 'not-run': return t('collectionOutcomeNotRun')
+    case 'pending':
+    case 'applied':
+    case 'unchanged':
+      return ''
   }
 }
 
@@ -109,146 +151,723 @@ function errorLabel(code: CollectionsErrorCode, fallback: DevLabelKey): DevLabel
   }
 }
 
-function CollectionSwitch({
-  name,
-  state,
-  disabled,
-  onTarget,
+function memberStatus(member: CollectionMemberView, t: TranslateFn): { readonly dot: StateDotState; readonly text: string; readonly title?: string } {
+  switch (member.status) {
+    case 'on': return { dot: 'done', text: t('collectionMemberOn') }
+    case 'off': return { dot: 'idle', text: t('collectionMemberOff') }
+    case 'unavailable': return { dot: 'warning', text: t('collectionMemberUnavailable'), title: t('collectionReasonUnavailable') }
+    case 'blocked':
+      return member.reason === 'self'
+        ? { dot: 'warning', text: t('collectionMemberSelf'), title: t('collectionReasonSelf') }
+        : { dot: 'warning', text: t('collectionMemberReadOnly'), title: t('collectionReasonReadOnly') }
+  }
+}
+
+/** Whether a finished operation left anything the person should look at. */
+function operationIssues(operation: CollectionOperation): readonly CollectionOperationResult[] {
+  return operation.results.filter(result => !OK_OUTCOMES.has(result.outcome))
+}
+
+function Artwork({ src, size, member }: { readonly src?: string; readonly size: number; readonly member?: boolean }) {
+  if (src !== undefined) return <img src={src} width={size} height={size} alt="" />
+  return member ? <PluginArtworkSubagent size={size} /> : <PluginArtworkDefault size={size} />
+}
+
+/**
+ * The row's leading frame: one member shows its artwork like a bundle row, several show a 2×2 mosaic
+ * of their distinct artwork, so a collection reads as a folder of the plugins it switches.
+ */
+function CollectionMosaic({
+  collection,
+  display,
+  onPress,
+}: {
+  readonly collection: CollectionView
+  readonly display: DisplayResolver
+  readonly onPress?: () => void
+}) {
+  const icons: Array<string | undefined> = []
+  const seen = new Set<string>()
+  for (const member of collection.members) {
+    const icon = display(member.target).icon
+    const key = icon ?? `fallback:${targetKey(member.target)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    icons.push(icon)
+    if (icons.length === 4) break
+  }
+  const content = icons.length <= 1
+    ? <Artwork src={icons[0]} size={24} />
+    : (
+      <span className="dsh-atlas-dev-mosaic">
+        {icons.map((icon, index) => (
+          <span key={index} className="dsh-atlas-dev-mosaic-cell"><Artwork src={icon} size={13} /></span>
+        ))}
+      </span>
+    )
+  if (onPress === undefined) {
+    return <span className="dsh-atlas-dev-icon" aria-hidden="true">{content}</span>
+  }
+  return (
+    <button type="button" className="dsh-atlas-dev-icon dsh-atlas-dev-icon-btn" tabIndex={-1} aria-hidden="true" onClick={onPress}>
+      {content}
+    </button>
+  )
+}
+
+function CollectionMembers({
+  collection,
+  display,
   t,
 }: {
-  readonly name: string
-  readonly state: CollectionState
-  readonly disabled: boolean
-  readonly onTarget: (target: CollectionCommand) => void
+  readonly collection: CollectionView
+  readonly display: DisplayResolver
   readonly t: TranslateFn
 }) {
-  const [dragPosition, setDragPosition] = useState<number>()
-  const [heldTarget, setHeldTarget] = useState<CollectionCommand>()
-  const dragRef = useRef<{
-    readonly pointerId: number
-    readonly startX: number
-    readonly left: number
-    readonly width: number
-  } | undefined>(undefined)
-  const wasDisabledRef = useRef(disabled)
-  const basePosition = state === 'on' ? 1 : state === 'off' ? 0 : state === 'mixed' ? 0.5 : 0
-  const heldPosition = heldTarget === 'on' ? 1 : heldTarget === 'off' ? 0 : basePosition
-  const position = dragPosition ?? heldPosition
-  const inert = disabled || state === 'empty'
+  return (
+    <ul className="dsh-atlas-dev-member-list">
+      {collection.members.map((member) => {
+        const shown = display(member.target)
+        const status = memberStatus(member, t)
+        return (
+          <li
+            key={targetKey(member.target)}
+            className="dsh-atlas-dev-member-row"
+            data-atlas-dev-collection-member={targetKey(member.target)}
+            data-member-status={member.status}
+          >
+            <div className="dsh-atlas-dev-member-main">
+              <span className="dsh-atlas-dev-member-icon" aria-hidden="true">
+                <Artwork src={shown.icon} size={15} member={member.target.kind === 'row'} />
+              </span>
+              <div className="dsh-atlas-dev-member-copy">
+                <div className="dsh-atlas-dev-member-title">
+                  <span>{shown.title}</span>
+                  <span className="dsh-atlas-dev-member-context">
+                    {shown.parent ?? t('collectionWholeBundle')}
+                  </span>
+                </div>
+              </div>
+              <span
+                className="dsh-atlas-dev-member-status"
+                data-status={member.status}
+                title={status.title}
+              >
+                <StateDot state={status.dot} size={10} />
+                {status.text}
+              </span>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
-  useEffect(() => {
-    if (heldTarget === undefined) {
-      wasDisabledRef.current = disabled
-      return
-    }
-    if (state === heldTarget || (wasDisabledRef.current && !disabled)) {
-      setHeldTarget(undefined)
-    }
-    wasDisabledRef.current = disabled
-  }, [disabled, heldTarget, state])
+function OperationIssues({
+  operation,
+  issues,
+  display,
+  canRetry,
+  t,
+  onRetry,
+  onDismiss,
+}: {
+  readonly operation: CollectionOperation
+  readonly issues: readonly CollectionOperationResult[]
+  readonly display: DisplayResolver
+  readonly canRetry: boolean
+  readonly t: TranslateFn
+  readonly onRetry: () => void
+  readonly onDismiss: () => void
+}) {
+  const retryable = operation.failure !== undefined
+    || issues.some(result => result.outcome === 'failed' || result.outcome === 'not-run')
+  return (
+    <div className="dsh-atlas-dev-collection-issues" role="alert" data-atlas-dev-collection-operation={operation.id}>
+      <div className="dsh-atlas-dev-collection-issues-head">
+        <StateDot state={operation.failed ? 'error' : 'warning'} size={10} />
+        <span className="dsh-atlas-dev-collection-issues-title">
+          {t('collectionOperationIssues', { count: issues.length, total: operation.results.length })}
+        </span>
+        {retryable && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="dsh-atlas-dev-collection-retry"
+            data-atlas-dev-collection-retry=""
+            disabled={!canRetry}
+            onClick={onRetry}
+          >
+            {t('retry')}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="dsh-atlas-dev-collection-dismiss"
+          data-atlas-dev-collection-dismiss=""
+          aria-label={t('collectionDismiss')}
+          icon={<IconCloseOutlineRegular size={12} />}
+          onClick={onDismiss}
+        />
+      </div>
+      {operation.failure !== undefined && (
+        <p className="dsh-atlas-dev-collection-issue-detail">{operation.failure}</p>
+      )}
+      {issues.length > 0 && (
+        <ul className="dsh-atlas-dev-collection-issue-list">
+          {issues.map((result, index) => {
+            const shown = display(result.target)
+            const detail = resultDetail(result, t)
+            const name = result.role === 'prerequisite'
+              ? t('collectionPrerequisiteItem', { name: shown.title })
+              : shown.parent !== undefined ? `${shown.title} · ${shown.parent}` : shown.title
+            return (
+              <li
+                key={`${targetKey(result.target)}:${result.role}:${index}`}
+                className="dsh-atlas-dev-collection-issue"
+                data-atlas-dev-collection-result={result.outcome}
+              >
+                <span className="dsh-atlas-dev-collection-issue-name">{name}</span>
+                <span className="dsh-atlas-dev-collection-outcome" data-outcome={result.outcome}>
+                  {outcomeLabel(result, t)}
+                </span>
+                {detail !== undefined && <span className="dsh-atlas-dev-collection-issue-detail">{detail}</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
 
-  function resetDrag(): void {
-    dragRef.current = undefined
-    setDragPosition(undefined)
+function CollectionRow({
+  collection,
+  display,
+  expanded,
+  controlsDisabled,
+  pendingTarget,
+  running,
+  issues,
+  error,
+  t,
+  onToggleExpanded,
+  onToggle,
+  onEdit,
+}: {
+  readonly collection: CollectionView
+  readonly display: DisplayResolver
+  readonly expanded: boolean
+  readonly controlsDisabled: boolean
+  readonly pendingTarget?: CollectionCommand
+  readonly running?: CollectionOperation
+  readonly issues?: { readonly operation: CollectionOperation; readonly results: readonly CollectionOperationResult[]; readonly onRetry: () => void; readonly onDismiss: () => void }
+  readonly error?: string
+  readonly t: TranslateFn
+  readonly onToggleExpanded: () => void
+  readonly onToggle: (command: CollectionCommand) => void
+  readonly onEdit: () => void
+}) {
+  const bodyId = useId()
+  const stateId = useId()
+  const total = collection.onCount + collection.offCount
+  const notes: string[] = []
+  if (running !== undefined) {
+    const done = running.results.filter(result => result.outcome !== 'pending').length
+    notes.push(t(running.command === 'on' ? 'collectionRunningOn' : 'collectionRunningOff', {
+      done,
+      total: running.results.length,
+    }))
+  } else if (collection.state === 'empty') {
+    notes.push(t('collectionStateEmpty'))
   }
-
-  function onPointerDown(event: ReactPointerEvent<HTMLSpanElement>): void {
-    if (inert || event.button !== 0) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      left: rect.left ?? 0,
-      width: rect.width,
-    }
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-    setDragPosition(basePosition)
-  }
-
-  function onPointerMove(event: ReactPointerEvent<HTMLSpanElement>): void {
-    const drag = dragRef.current
-    if (drag === undefined) return
-    const delta = event.clientX - drag.startX
-    const usable = Math.max(1, drag.width - 22)
-    setDragPosition(Math.min(1, Math.max(0, basePosition + delta / usable)))
-  }
-
-  function onPointerUp(event: ReactPointerEvent<HTMLSpanElement>): void {
-    const drag = dragRef.current
-    if (drag === undefined) return
-    const delta = event.clientX - drag.startX
-    const release = () => {
-      if (event.currentTarget.hasPointerCapture?.(drag.pointerId)) {
-        event.currentTarget.releasePointerCapture?.(drag.pointerId)
-      }
-    }
-    release()
-    resetDrag()
-    let target: CollectionCommand
-    if (Math.abs(delta) >= Math.max(6, drag.width * 0.1)) {
-      target = delta > 0 ? 'on' : 'off'
-    } else {
-      target = drag.startX < drag.left + drag.width / 2 ? 'off' : 'on'
-    }
-    if (state !== target) {
-      setHeldTarget(target)
-      onTarget(target)
-    }
-  }
-
-  function choose(target: CollectionCommand, detail: number): void {
-    // Pointer activation is resolved by the wrapper's pointer handlers above;
-    // a pointer click's `detail` is nonzero, keyboard and assistive activation is zero.
-    if (detail > 0) return
-    if (inert || state === target) return
-    setHeldTarget(target)
-    onTarget(target)
-  }
-
-  const style = { '--dsh-atlas-dev-switch-pos': String(position) } as CSSProperties
+  if (collection.unavailableCount > 0) notes.push(t('collectionStatusUnavailable', { count: collection.unavailableCount }))
+  if (collection.blockedCount > 0) notes.push(t('collectionStatusBlocked', { count: collection.blockedCount }))
 
   return (
-    <span
-      className="dsh-atlas-dev-triswitch"
-      role="group"
-      aria-label={t('collectionSwitchLabel', { name })}
-      data-state={state}
-      data-dragging={dragPosition !== undefined ? '' : undefined}
-      data-atlas-dev-collection-switch={state}
-      style={style}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={resetDrag}
+    <li
+      className="dsh-atlas-dev-row dsh-atlas-dev-collection-row"
+      data-atlas-dev-collection={collection.id}
+      data-atlas-dev-collection-state={collection.state}
     >
-      <span className="dsh-atlas-dev-triswitch-track" aria-hidden="true">
-        <span className="dsh-atlas-dev-triswitch-stop" />
-        <span className="dsh-atlas-dev-triswitch-stop" />
-        <span className="dsh-atlas-dev-triswitch-stop" />
-        <span className="dsh-atlas-dev-triswitch-thumb" />
-      </span>
-      <button
-        type="button"
-        className="dsh-atlas-dev-triswitch-target dsh-atlas-dev-triswitch-off"
-        aria-label={t('collectionTurnOff')}
-        aria-disabled={inert || state === 'off'}
-        disabled={inert}
-        title={t('collectionSwitchHint')}
-        data-atlas-dev-collection-target="off"
-        onClick={event => { choose('off', event?.detail ?? 0) }}
-      />
-      <button
-        type="button"
-        className="dsh-atlas-dev-triswitch-target dsh-atlas-dev-triswitch-on"
-        aria-label={t('collectionTurnOn')}
-        aria-disabled={inert || state === 'on'}
-        disabled={inert}
-        title={t('collectionSwitchHint')}
-        data-atlas-dev-collection-target="on"
-        onClick={event => { choose('on', event?.detail ?? 0) }}
-      />
-      <span className="dsh-atlas-dev-sr-only">{collectionStateLabel(state, t)}</span>
-    </span>
+      <div className="dsh-atlas-dev-row-main">
+        <CollectionMosaic collection={collection} display={display} onPress={onToggleExpanded} />
+        <div className="dsh-atlas-dev-copy">
+          <div className="dsh-atlas-dev-label">
+            <button
+              type="button"
+              className="dsh-atlas-dev-expand-toggle"
+              data-atlas-dev-collection-expand={collection.id}
+              aria-expanded={expanded}
+              aria-controls={bodyId}
+              onClick={onToggleExpanded}
+            >
+              <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
+              <span className="dsh-atlas-dev-collection-name">{collection.name}</span>
+              {total > 0 && (
+                <span
+                  className="dsh-atlas-dev-count"
+                  data-partial={collection.state === 'mixed' ? '' : undefined}
+                  data-full={collection.state === 'on' ? '' : undefined}
+                >
+                  {collection.onCount}/{total}
+                </span>
+              )}
+            </button>
+            <Tooltip label={t('collectionEditLabel', { name: collection.name })} side="top" portal delayMs={200}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="dsh-atlas-dev-open"
+                data-atlas-dev-collection-edit={collection.id}
+                aria-label={t('collectionEditLabel', { name: collection.name })}
+                icon={<IconEditOutlineRegular size={13} />}
+                disabled={controlsDisabled}
+                onClick={onEdit}
+              />
+            </Tooltip>
+          </div>
+          {notes.length > 0 && (
+            <p className="dsh-atlas-dev-status" role={running !== undefined ? 'status' : undefined}>{notes.join(' · ')}</p>
+          )}
+          {error !== undefined && (
+            <p className="dsh-atlas-dev-status" data-error="" role="alert">{error}</p>
+          )}
+          <span id={stateId} className="dsh-atlas-dev-sr-only">{collectionStateLabel(collection.state, t)}</span>
+        </div>
+        <div className="dsh-atlas-dev-control">
+          {pendingTarget !== undefined && <StateDot state="ongoing" size={14} />}
+          <Tooltip label={switchHint(collection.state, t)} side="top" portal delayMs={500} focusDelayMs={500}>
+            <CollectionSwitch
+              state={collection.state}
+              label={t('collectionSwitchLabel', { name: collection.name })}
+              disabled={controlsDisabled}
+              describedBy={stateId}
+              onTarget={onToggle}
+              {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+            />
+          </Tooltip>
+        </div>
+      </div>
+      {issues !== undefined && (
+        <OperationIssues
+          operation={issues.operation}
+          issues={issues.results}
+          display={display}
+          canRetry={!controlsDisabled}
+          t={t}
+          onRetry={issues.onRetry}
+          onDismiss={issues.onDismiss}
+        />
+      )}
+      {expanded && (
+        <div id={bodyId} className="dsh-atlas-dev-members-body" data-atlas-dev-collection-members={collection.id}>
+          <CollectionMembers collection={collection} display={display} t={t} />
+        </div>
+      )}
+    </li>
+  )
+}
+
+interface PickerPackage {
+  readonly bundle: CollectionCatalogBundle
+  readonly title: string
+  readonly rows: readonly { readonly rowId: string; readonly title: string }[]
+  /** Every selectable row, independent of the search filter. */
+  readonly rowCount: number
+  readonly matchedRows: boolean
+}
+
+function CollectionEditor({
+  request,
+  catalog,
+  display,
+  bundleTitle,
+  rowTitle,
+  disabled,
+  canOperate,
+  t,
+  onClose,
+  onSaved,
+}: {
+  readonly request: EditorRequest
+  readonly catalog: readonly CollectionCatalogBundle[]
+  readonly display: DisplayResolver
+  readonly bundleTitle: (packageName: string) => string
+  readonly rowTitle: (packageName: string, rowId: string) => string
+  readonly disabled: boolean
+  readonly canOperate: boolean
+  readonly t: TranslateFn
+  readonly onClose: () => void
+  readonly onSaved: (snapshot: CollectionsSnapshot) => void
+}) {
+  const nameId = useId()
+  const listId = useId()
+  const editing = request.mode === 'edit' ? request.collection : undefined
+  const [name, setName] = useState(editing?.name ?? '')
+  const [search, setSearch] = useState('')
+  const [selected, setSelected] = useState<ReadonlyMap<string, CollectionTarget>>(
+    () => new Map((editing?.members ?? []).map(member => [targetKey(member.target), member.target])),
+  )
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(
+    (editing?.members ?? []).flatMap(member => member.target.kind === 'row' ? [member.target.packageName] : []),
+  ))
+  const [error, setError] = useState<DevLabelKey>()
+  const [saving, setSaving] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const locked = disabled || saving || !canOperate
+
+  const selectable = catalog.filter(bundle => bundle.blocked === undefined)
+  const availableKeys = new Set(selectable.flatMap(bundle => [
+    targetKey({ kind: 'bundle', packageName: bundle.packageName }),
+    ...bundle.rows
+      .filter(row => row.blocked === undefined)
+      .map(row => targetKey({ kind: 'row', packageName: bundle.packageName, rowId: row.rowId })),
+  ]))
+  const catalogByPackage = new Map(catalog.map(bundle => [bundle.packageName, bundle]))
+  const stale = [...selected.entries()].filter(([key]) => !availableKeys.has(key))
+  const prerequisites = [...new Set(
+    [...selected.values()]
+      .filter((target): target is Extract<CollectionTarget, { kind: 'row' }> => target.kind === 'row')
+      .filter(target => catalogByPackage.get(target.packageName)?.enabled === false)
+      .map(target => target.packageName),
+  )]
+
+  const query = search.trim().toLowerCase()
+  const packages: PickerPackage[] = selectable.flatMap((bundle) => {
+    const title = bundleTitle(bundle.packageName)
+    const rows = bundle.rows
+      .filter(row => row.blocked === undefined)
+      .map(row => ({ rowId: row.rowId, moduleName: row.moduleName, title: rowTitle(bundle.packageName, row.rowId) }))
+    const packageMatches = query === ''
+      || title.toLowerCase().includes(query)
+      || bundle.packageName.toLowerCase().includes(query)
+    const visibleRows = packageMatches
+      ? rows
+      : rows.filter(row => row.title.toLowerCase().includes(query)
+        || row.moduleName.toLowerCase().includes(query)
+        || row.rowId.toLowerCase().includes(query))
+    if (!packageMatches && visibleRows.length === 0) return []
+    return [{ bundle, title, rows: visibleRows, rowCount: rows.length, matchedRows: !packageMatches }]
+  })
+
+  function update(change: (next: Map<string, CollectionTarget>) => void): void {
+    setSelected((previous) => {
+      const next = new Map(previous)
+      change(next)
+      return next
+    })
+    setError(undefined)
+  }
+
+  function setBundle(packageName: string, checked: boolean): void {
+    update((next) => {
+      for (const [key, target] of [...next]) {
+        if (target.kind === 'row' && target.packageName === packageName) next.delete(key)
+      }
+      const key = targetKey({ kind: 'bundle', packageName })
+      if (checked) next.set(key, { kind: 'bundle', packageName })
+      else next.delete(key)
+    })
+  }
+
+  function setRow(packageName: string, rowId: string, checked: boolean): void {
+    update((next) => {
+      const key = targetKey({ kind: 'row', packageName, rowId })
+      if (checked) {
+        next.delete(targetKey({ kind: 'bundle', packageName }))
+        next.set(key, { kind: 'row', packageName, rowId })
+      } else {
+        next.delete(key)
+      }
+    })
+  }
+
+  function toggleOpened(packageName: string): void {
+    setOpened((previous) => {
+      const next = new Set(previous)
+      if (next.has(packageName)) next.delete(packageName)
+      else next.add(packageName)
+      return next
+    })
+  }
+
+  async function save(): Promise<void> {
+    if (locked) return
+    if (name.trim() === '') {
+      setError('collectionNameRequired')
+      return
+    }
+    if (selected.size === 0) {
+      setError('collectionMembersRequired')
+      return
+    }
+    const members = [...selected.values()]
+    let normalized: string
+    try {
+      normalized = normalizeCollectionName(name)
+      assertCollectionMembers(members)
+    } catch {
+      setError('collectionSaveFailed')
+      return
+    }
+    setSaving(true)
+    setError(undefined)
+    try {
+      const response = await saveCollection({
+        ...(editing !== undefined ? { id: editing.id, expectedRevision: editing.revision } : {}),
+        name: normalized,
+        members,
+      })
+      if (!response.ok) {
+        setError(errorLabel(response.error, 'collectionSaveFailed'))
+        return
+      }
+      onSaved(response.value)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function remove(): Promise<void> {
+    if (editing === undefined || locked) return
+    setSaving(true)
+    setError(undefined)
+    try {
+      const response = await deleteCollection(editing.id, editing.revision)
+      if (!response.ok) {
+        setConfirmDelete(false)
+        setError(errorLabel(response.error, 'collectionDeleteFailed'))
+        return
+      }
+      setConfirmDelete(false)
+      onSaved(response.value)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const footer = (
+    <div className="dsh-atlas-dev-editor-footer">
+      {editing !== undefined && (
+        <Button
+          variant="outline"
+          className="dsh-atlas-dev-danger dsh-atlas-dev-editor-delete"
+          data-atlas-dev-collection-delete=""
+          disabled={locked}
+          onClick={() => { setConfirmDelete(true) }}
+        >
+          {t('collectionDelete')}
+        </Button>
+      )}
+      <Button variant="outline" data-atlas-dev-collection-cancel="" disabled={saving} onClick={onClose}>
+        {t('collectionCancel')}
+      </Button>
+      <Button
+        variant="primary"
+        data-atlas-dev-collection-save=""
+        disabled={locked}
+        aria-busy={saving || undefined}
+        onClick={() => { void save() }}
+      >
+        {t('collectionSave')}
+      </Button>
+    </div>
+  )
+
+  return (
+    <>
+      <Modal
+        open
+        onClose={() => { if (!saving) onClose() }}
+        title={editing === undefined ? t('collectionNew') : t('collectionEditTitle')}
+        closeLabel={t('collectionClose')}
+        className="dsh-atlas-dev-editor"
+        contentClassName="dsh-atlas-dev-editor-content"
+        footer={footer}
+      >
+        <div className="dsh-atlas-dev-editor-body" data-atlas-dev-collection-editor={request.mode}>
+          <div className="dsh-atlas-dev-editor-field">
+            <label className="dsh-atlas-dev-editor-label" htmlFor={nameId}>{t('collectionName')}</label>
+            <Input
+              id={nameId}
+              type="text"
+              className="dsh-atlas-dev-editor-input"
+              value={name}
+              placeholder={t('collectionNamePlaceholder')}
+              maxLength={80}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={locked}
+              data-modal-autofocus={editing === undefined || undefined}
+              onChange={(event) => {
+                setName(event.currentTarget.value)
+                setError(undefined)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) void save()
+              }}
+            />
+          </div>
+
+          <div className="dsh-atlas-dev-editor-field">
+            <div className="dsh-atlas-dev-editor-label-row">
+              <span className="dsh-atlas-dev-editor-label" id={listId}>{t('collectionMembers')}</span>
+              {selected.size > 0 && (
+                <span className="dsh-atlas-dev-editor-count" data-atlas-dev-collection-selected={selected.size}>
+                  {t('collectionSelectedCount', { count: selected.size })}
+                </span>
+              )}
+            </div>
+            <Input
+              type="search"
+              className="dsh-atlas-dev-editor-input"
+              icon={<IconSearchOutlineRegular size={14} />}
+              value={search}
+              placeholder={t('collectionSearch')}
+              aria-label={t('collectionSearch')}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={locked}
+              onChange={(event) => { setSearch(event.currentTarget.value) }}
+            />
+            <p className="dsh-atlas-dev-editor-hint">{t('collectionPickerHint')}</p>
+            {packages.length === 0 ? (
+              <p className="dsh-atlas-dev-editor-empty">{t('collectionNoMatches')}</p>
+            ) : (
+              <ul className="dsh-atlas-dev-picker" aria-labelledby={listId}>
+                {packages.map((entry) => {
+                  const { bundle, title, rows } = entry
+                  const whole = selected.has(targetKey({ kind: 'bundle', packageName: bundle.packageName }))
+                  const chosenRows = rows.filter(row => selected.has(targetKey({ kind: 'row', packageName: bundle.packageName, rowId: row.rowId })))
+                  const anyRowChosen = [...selected.values()].some(target => target.kind === 'row' && target.packageName === bundle.packageName)
+                  const chosenRowCount = [...selected.values()].filter(target => target.kind === 'row' && target.packageName === bundle.packageName).length
+                  const expandable = entry.rowCount > 1
+                  const isOpen = expandable && (opened.has(bundle.packageName) || entry.matchedRows)
+                  const artwork = display({ kind: 'bundle', packageName: bundle.packageName }).icon
+                  return (
+                    <li
+                      key={bundle.packageName}
+                      className="dsh-atlas-dev-picker-package"
+                      data-atlas-dev-collection-package={bundle.packageName}
+                      data-open={isOpen ? '' : undefined}
+                    >
+                      <div className="dsh-atlas-dev-picker-row">
+                        <span className="dsh-atlas-dev-picker-icon" aria-hidden="true">
+                          <Artwork src={artwork} size={16} />
+                        </span>
+                        <Checkbox
+                          className="dsh-atlas-dev-picker-check"
+                          label={title}
+                          checked={whole}
+                          indeterminate={!whole && anyRowChosen}
+                          disabled={locked}
+                          onChange={(next) => { setBundle(bundle.packageName, next) }}
+                        />
+                        {!bundle.enabled && (
+                          <span className="dsh-atlas-dev-picker-meta">{t('collectionBundleDisabled')}</span>
+                        )}
+                        {!whole && chosenRowCount > 0 && (
+                          <span className="dsh-atlas-dev-count" data-partial="">{chosenRowCount}/{entry.rowCount}</span>
+                        )}
+                        {expandable && (
+                          <button
+                            type="button"
+                            className="dsh-atlas-dev-picker-expand"
+                            aria-expanded={isOpen}
+                            aria-label={t('collectionShowRows', { name: title })}
+                            data-atlas-dev-collection-rows={bundle.packageName}
+                            onClick={() => { toggleOpened(bundle.packageName) }}
+                          >
+                            <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
+                          </button>
+                        )}
+                      </div>
+                      {isOpen && (
+                        <ul className="dsh-atlas-dev-picker-rows">
+                          {rows.map(row => (
+                            <li key={row.rowId} className="dsh-atlas-dev-picker-row-item" data-atlas-dev-collection-row={`${bundle.packageName}#${row.rowId}`}>
+                              <Checkbox
+                                className="dsh-atlas-dev-picker-check dsh-atlas-dev-picker-check-row"
+                                label={row.title}
+                                checked={whole || chosenRows.some(chosen => chosen.rowId === row.rowId)}
+                                disabled={locked || whole}
+                                {...(whole ? { title: t('collectionRowInBundle') } : {})}
+                                onChange={(next) => { setRow(bundle.packageName, row.rowId, next) }}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+
+          {stale.length > 0 && (
+            <div className="dsh-atlas-dev-editor-field" data-atlas-dev-collection-stale-list="">
+              <span className="dsh-atlas-dev-editor-label">{t('collectionUnavailableMembers')}</span>
+              <ul className="dsh-atlas-dev-picker">
+                {stale.map(([key, target]) => {
+                  const shown = display(target)
+                  return (
+                    <li key={key} className="dsh-atlas-dev-picker-package" data-atlas-dev-collection-stale={key}>
+                      <div className="dsh-atlas-dev-picker-row">
+                        <Checkbox
+                          className="dsh-atlas-dev-picker-check"
+                          label={shown.parent !== undefined ? `${shown.title} · ${shown.parent}` : shown.title}
+                          checked
+                          disabled={locked}
+                          onChange={() => { update(next => { next.delete(key) }) }}
+                        />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
+          {prerequisites.length > 0 && (
+            <p className="dsh-atlas-dev-editor-hint" data-atlas-dev-collection-prerequisites="">
+              {t('collectionPrerequisiteNote', { names: prerequisites.map(bundleTitle).join(', ') })}
+            </p>
+          )}
+          {error !== undefined && (
+            <p className="dsh-atlas-dev-editor-error" role="alert">{t(error)}</p>
+          )}
+        </div>
+      </Modal>
+      {editing !== undefined && (
+        <Modal
+          open={confirmDelete}
+          onClose={() => { if (!saving) setConfirmDelete(false) }}
+          title={t('collectionDeleteTitle', { name: editing.name })}
+          closeLabel={t('collectionClose')}
+          description={t('collectionDeleteDescription')}
+          footer={(
+            <>
+              <Button variant="outline" disabled={saving} onClick={() => { setConfirmDelete(false) }}>
+                {t('collectionCancel')}
+              </Button>
+              <Button
+                variant="primary"
+                className="dsh-atlas-dev-danger-fill"
+                data-atlas-dev-collection-delete-confirm=""
+                disabled={locked}
+                onClick={() => { void remove() }}
+              >
+                {t('collectionDelete')}
+              </Button>
+            </>
+          )}
+        />
+      )}
+    </>
   )
 }
 
@@ -263,20 +882,21 @@ export function PluginsCollections({
   onChanged,
 }: PluginsCollectionsProps) {
   const headingId = useId()
-  const nameId = useId()
   const [snapshot, setSnapshot] = useState<CollectionsSnapshot>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<CollectionsErrorCode>()
-  const [localBusy, setLocalBusy] = useState(false)
-  const [actionError, setActionError] = useState<DevLabelKey>()
-  const [editor, setEditor] = useState<EditorDraft>()
-  const [editorError, setEditorError] = useState<DevLabelKey>()
-  const [deleteConfirm, setDeleteConfirm] = useState(false)
+  const [requesting, setRequesting] = useState<PendingToggle>()
+  const [actionError, setActionError] = useState<{ readonly collectionId: string; readonly label: DevLabelKey }>()
+  const [editor, setEditor] = useState<EditorRequest>()
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedOperationId, setDismissedOperationId] = useState<string>()
+  // Operations this panel watched run; an earlier finished operation from another visit stays quiet.
+  const watchedOperations = useRef(new Set<string>())
   const lastFinishedOperationId = useRef<string | undefined>(undefined)
 
   const refreshSnapshot = useCallback(async (signal?: AbortSignal): Promise<void> => {
     const response = await fetchCollectionsSnapshot(signal)
+    if (signal?.aborted) return
     if (response.ok) {
       setSnapshot(response.value)
       setLoadError(undefined)
@@ -294,14 +914,18 @@ export function PluginsCollections({
 
   const operation = snapshot?.operation
   const operationRunning = operation?.state === 'running'
-  const busy = localBusy || operationRunning === true
+  const busy = requesting !== undefined || operationRunning
 
   useEffect(() => {
     onBusyChange(busy)
   }, [busy, onBusyChange])
 
   useEffect(() => {
-    if (operationRunning !== true || operation === undefined) return
+    if (operation?.state === 'running') watchedOperations.current.add(operation.id)
+  }, [operation?.id, operation?.state])
+
+  useEffect(() => {
+    if (!operationRunning || operation === undefined) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const poll = async (): Promise<void> => {
@@ -313,7 +937,8 @@ export function PluginsCollections({
       }
       const current = response.value
       if (current === null) {
-        setSnapshot(previous => previous === undefined ? previous : { ...previous, operation: undefined })
+        // The Host no longer reports the operation, for example after a bundle change reloaded it:
+        // the fresh snapshot is the outcome.
         void refreshSnapshot()
         return
       }
@@ -329,220 +954,94 @@ export function PluginsCollections({
     }
   }, [operationRunning, operation?.id, refreshSnapshot])
 
+  // A snapshot without the accepted operation already reflects its outcome, so the thumb can rest.
+  useEffect(() => {
+    if (requesting?.operationId === undefined) return
+    if (operation?.id === requesting.operationId) return
+    setRequesting(undefined)
+  }, [operation?.id, requesting])
+
   useEffect(() => {
     if (operation === undefined || operation.state !== 'done') return
     if (lastFinishedOperationId.current === operation.id) return
     lastFinishedOperationId.current = operation.id
-    void refreshSnapshot().then(() => { onChanged() })
+    void refreshSnapshot().then(() => {
+      setRequesting(undefined)
+      onChanged()
+    })
   }, [operation, refreshSnapshot, onChanged])
 
-  const bundleTitleOf = (packageName: string): string => {
+  const bundleTitle = (packageName: string): string => {
     const info = bundleMeta.get(packageName)
     return info?.meta?.title ? resolveText(info.meta.title) : packageName
   }
 
-  const rowTitleOf = (packageName: string, rowId: string): string => {
+  const rowTitle = (packageName: string, rowId: string): string => {
     const row = bundleMeta.get(packageName)?.rows?.find(candidate => candidate.rowId === rowId)
-    if (row?.meta?.title) return resolveText(row.meta.title)
+    if (row?.meta?.title) {
+      const title = resolveText(row.meta.title)
+      if (title !== '') return title
+    }
     return row?.moduleName ?? rowId
   }
 
-  const targetLabel = (target: CollectionTarget): string => {
-    const bundleTitle = bundleTitleOf(target.packageName)
-    if (target.kind === 'bundle') return bundleTitle
-    return `${bundleTitle} · ${rowTitleOf(target.packageName, target.rowId)}`
-  }
-
-  const catalog = snapshot?.catalog ?? []
-  const selectableBundles = catalog.filter(bundle => bundle.blocked === undefined)
-  const availableKeys = new Set<string>()
-  for (const bundle of selectableBundles) {
-    availableKeys.add(targetKey({ kind: 'bundle', packageName: bundle.packageName }))
-    for (const row of bundle.rows) {
-      if (row.blocked === undefined) {
-        availableKeys.add(targetKey({ kind: 'row', packageName: bundle.packageName, rowId: row.rowId }))
-      }
+  const display: DisplayResolver = (target) => {
+    const info = bundleMeta.get(target.packageName)
+    const bundleIcon = typeof info?.meta?.icon === 'string' && info.meta.icon !== '' ? info.meta.icon : undefined
+    if (target.kind === 'bundle') {
+      return { title: bundleTitle(target.packageName), ...(bundleIcon !== undefined ? { icon: bundleIcon } : {}) }
+    }
+    const row = info?.rows?.find(candidate => candidate.rowId === target.rowId)
+    const rowIcon = typeof row?.meta?.icon === 'string' && row.meta.icon !== '' ? row.meta.icon : undefined
+    const icon = rowIcon ?? bundleIcon
+    return {
+      title: rowTitle(target.packageName, target.rowId),
+      parent: bundleTitle(target.packageName),
+      ...(icon !== undefined ? { icon } : {}),
     }
   }
-  const catalogByPackage = new Map(catalog.map(bundle => [bundle.packageName, bundle]))
 
-  async function handleToggle(collection: CollectionView, command: CollectionCommand): Promise<void> {
+  async function toggle(collection: CollectionView, command: CollectionCommand): Promise<void> {
     if (disabled || !canOperate || busy || collection.state === 'empty') return
-    setLocalBusy(true)
+    setRequesting({ collectionId: collection.id, command })
     setActionError(undefined)
-    try {
-      const response = await toggleCollection(collection.id, command)
-      if (!response.ok) {
-        setActionError(errorLabel(response.error, 'collectionToggleFailed'))
-        return
-      }
-      setDismissedOperationId(undefined)
-      setSnapshot(previous => previous === undefined ? previous : { ...previous, operation: response.value })
-    } finally {
-      setLocalBusy(false)
-    }
-  }
-
-  function openNew(): void {
-    if (disabled || !canOperate || busy) return
-    setEditorError(undefined)
-    setDeleteConfirm(false)
-    setEditor({ mode: 'new', name: '', search: '', selected: new Map() })
-  }
-
-  function openEdit(collection: CollectionView): void {
-    if (disabled || !canOperate || busy) return
-    setEditorError(undefined)
-    setDeleteConfirm(false)
-    setEditor({
-      mode: 'edit',
-      id: collection.id,
-      expectedRevision: collection.revision,
-      name: collection.name,
-      search: '',
-      selected: new Map(collection.members.map(member => [targetKey(member.target), member.target])),
-    })
-  }
-
-  function closeEditor(): void {
-    setEditor(undefined)
-    setEditorError(undefined)
-    setDeleteConfirm(false)
-  }
-
-  function updateSelection(update: (next: Map<string, CollectionTarget>) => void): void {
-    setEditor(previous => {
-      if (previous === undefined) return previous
-      const next = new Map(previous.selected)
-      update(next)
-      return { ...previous, selected: next }
-    })
-    setEditorError(undefined)
-  }
-
-  function setBundleSelected(packageName: string, checked: boolean): void {
-    updateSelection(next => {
-      const key = targetKey({ kind: 'bundle', packageName })
-      if (checked) {
-        for (const [selectedKey, target] of [...next]) {
-          if (target.kind === 'row' && target.packageName === packageName) next.delete(selectedKey)
-        }
-        next.set(key, { kind: 'bundle', packageName })
-      } else {
-        next.delete(key)
-      }
-    })
-  }
-
-  function setRowSelected(packageName: string, rowId: string, checked: boolean): void {
-    updateSelection(next => {
-      const rowKey = targetKey({ kind: 'row', packageName, rowId })
-      if (checked) {
-        next.delete(targetKey({ kind: 'bundle', packageName }))
-        next.set(rowKey, { kind: 'row', packageName, rowId })
-      } else {
-        next.delete(rowKey)
-      }
-    })
-  }
-
-  function removeSelected(key: string): void {
-    updateSelection(next => { next.delete(key) })
-  }
-
-  async function handleSave(): Promise<void> {
-    if (editor === undefined || disabled || !canOperate || localBusy) return
-    if (editor.name.trim() === '') {
-      setEditorError('collectionNameRequired')
+    const response = await toggleCollection(collection.id, command)
+    if (!response.ok) {
+      setRequesting(undefined)
+      setActionError({ collectionId: collection.id, label: errorLabel(response.error, 'collectionToggleFailed') })
       return
     }
-    if (editor.selected.size === 0) {
-      setEditorError('collectionMembersRequired')
-      return
-    }
-    const members = [...editor.selected.values()]
-    try {
-      const name = normalizeCollectionName(editor.name)
-      assertCollectionMembers(members)
-      setLocalBusy(true)
-      setEditorError(undefined)
-      try {
-        const response = await saveCollection({
-          ...(editor.id !== undefined ? { id: editor.id } : {}),
-          name,
-          members,
-          ...(editor.expectedRevision !== undefined ? { expectedRevision: editor.expectedRevision } : {}),
-        })
-        if (!response.ok) {
-          setEditorError(errorLabel(response.error, 'collectionSaveFailed'))
-          return
-        }
-        setSnapshot(response.value)
-        closeEditor()
-      } finally {
-        setLocalBusy(false)
-      }
-    } catch {
-      setEditorError('collectionSaveFailed')
-    }
+    watchedOperations.current.add(response.value.id)
+    setDismissedOperationId(undefined)
+    setSnapshot(previous => previous === undefined ? previous : { ...previous, operation: response.value })
+    setRequesting({ collectionId: collection.id, command, operationId: response.value.id })
   }
 
-  async function handleDelete(): Promise<void> {
-    if (editor?.mode !== 'edit' || editor.id === undefined || editor.expectedRevision === undefined) return
-    if (disabled || !canOperate || localBusy) return
-    setLocalBusy(true)
-    setEditorError(undefined)
-    try {
-      const response = await deleteCollection(editor.id, editor.expectedRevision)
-      if (!response.ok) {
-        setEditorError(errorLabel(response.error, 'collectionDeleteFailed'))
-        return
-      }
-      setSnapshot(response.value)
-      closeEditor()
-    } finally {
-      setLocalBusy(false)
-    }
+  function toggleExpanded(id: string): void {
+    setExpanded((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
-
-  const selectedEntries = editor === undefined ? [] : [...editor.selected.entries()]
-  const staleSelected = selectedEntries.filter(([key]) => !availableKeys.has(key))
-  const prerequisiteNames = [...new Set(
-    selectedEntries
-      .map(([, target]) => target)
-      .filter((target): target is Extract<CollectionTarget, { kind: 'row' }> => target.kind === 'row')
-      .filter(target => catalogByPackage.get(target.packageName)?.enabled === false)
-      .map(target => target.packageName),
-  )]
-
-  const search = editor?.search.trim().toLowerCase() ?? ''
-  const visiblePackages = selectableBundles.flatMap((bundle) => {
-    const title = bundleTitleOf(bundle.packageName)
-    const rows = bundle.rows.filter(row => row.blocked === undefined)
-    const packageMatches = search === ''
-      || title.toLowerCase().includes(search)
-      || bundle.packageName.toLowerCase().includes(search)
-    const visibleRows = packageMatches
-      ? rows
-      : rows.filter((row) => {
-        const rowTitle = rowTitleOf(bundle.packageName, row.rowId).toLowerCase()
-        return rowTitle.includes(search)
-          || row.moduleName.toLowerCase().includes(search)
-          || row.rowId.toLowerCase().includes(search)
-      })
-    if (!packageMatches && visibleRows.length === 0) return []
-    return [{ bundle, title, rows: visibleRows }]
-  })
 
   const controlsDisabled = disabled || busy || !canOperate
-  const showOperation = operation !== undefined && operation.id !== dismissedOperationId
+  const collections = snapshot?.collections ?? []
+  const finishedIssues = operation !== undefined
+    && operation.state === 'done'
+    && operation.id !== dismissedOperationId
+    && watchedOperations.current.has(operation.id)
+    ? operationIssues(operation)
+    : []
+  const showIssues = operation !== undefined
+    && operation.state === 'done'
+    && operation.id !== dismissedOperationId
+    && watchedOperations.current.has(operation.id)
+    && (finishedIssues.length > 0 || operation.failure !== undefined)
 
   return (
-    <section
-      className="dsh-atlas-dev-collections"
-      aria-labelledby={headingId}
-      data-atlas-dev-collections=""
-    >
+    <section className="dsh-atlas-dev-collections" aria-labelledby={headingId} data-atlas-dev-collections="">
       <div className="dsh-atlas-dev-heading-row">
         <h4 className="dsh-atlas-dev-heading" id={headingId}>{t('collectionsTitle')}</h4>
         {snapshot?.available === true && canOperate && (
@@ -551,345 +1050,90 @@ export function PluginsCollections({
             size="sm"
             className="dsh-atlas-dev-collection-new"
             data-atlas-dev-collection-new=""
-            disabled={controlsDisabled || editor !== undefined}
-            onClick={openNew}
+            icon={<IconPlusOutlineRegular size={14} />}
+            disabled={controlsDisabled}
+            onClick={() => { setEditor({ mode: 'new' }) }}
           >
             {t('collectionNew')}
           </Button>
         )}
       </div>
-      {!canOperate && snapshot?.available === true && (
-        <p className="dsh-atlas-dev-status">{t('collectionReadDenied')}</p>
-      )}
-      {snapshot?.available === false && (
-        <p className="dsh-atlas-dev-status">{t('collectionStorageUnavailable')}</p>
-      )}
+
       {snapshot === undefined && loading && (
-        <p className="dsh-atlas-dev-status">{t('collectionLoading')}</p>
+        <p className="dsh-atlas-dev-status" role="status">{t('collectionLoading')}</p>
       )}
       {snapshot === undefined && !loading && loadError !== undefined && (
-        <div role="alert">
+        <div role="alert" className="dsh-atlas-dev-collections-note">
           <p className="dsh-atlas-dev-status" data-error="">
             {loadError === 'storage-unavailable' ? t('collectionStorageUnavailable') : t('collectionLoadFailed')}
           </p>
-          <Button variant="outline" size="sm" onClick={() => { void refreshSnapshot() }}>
+          <Button variant="outline" size="sm" className="dsh-atlas-dev-retry" onClick={() => { void refreshSnapshot() }}>
             {t('retry')}
           </Button>
         </div>
       )}
-      {snapshot?.available === true && (
-        <>
-          {actionError !== undefined && (
-            <p className="dsh-atlas-dev-status" data-error="" role="alert">{t(actionError)}</p>
-          )}
-          {showOperation && operation !== undefined && (
-            <section
-              className="dsh-atlas-dev-collection-operation"
-              data-atlas-dev-collection-operation={operation.state}
-              aria-label={t(operation.command === 'on' ? 'collectionOperationOn' : 'collectionOperationOff', { name: operation.collectionName })}
-            >
-              <div className="dsh-atlas-dev-collection-operation-head">
-                <span className="dsh-atlas-dev-collection-operation-title">
-                  {t(operation.command === 'on' ? 'collectionOperationOn' : 'collectionOperationOff', { name: operation.collectionName })}
-                </span>
-                <span className="dsh-atlas-dev-collection-outcome" data-outcome={operation.state === 'running' ? 'pending' : operation.failed ? 'failed' : 'applied'}>
-                  {operation.state === 'running'
-                    ? t('collectionOperationRunning')
-                    : operation.failed
-                      ? t('collectionOperationProblems')
-                      : t('collectionOperationDone')}
-                </span>
-                {operation.state === 'done' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-atlas-dev-collection-dismiss=""
-                    onClick={() => { setDismissedOperationId(operation.id) }}
-                  >
-                    {t('collectionDismiss')}
-                  </Button>
-                )}
-              </div>
-              {operation.failure !== undefined && (
-                <p className="dsh-atlas-dev-status" data-error="" role="alert">{operation.failure}</p>
-              )}
-              <ul className="dsh-atlas-dev-collection-results">
-                {operation.results.map((result, index) => {
-                  const detail = resultDetail(result, t)
-                  return (
-                    <li
-                      key={`${targetKey(result.target)}:${result.role}:${index}`}
-                      className="dsh-atlas-dev-collection-result"
-                      data-atlas-dev-collection-result={result.outcome}
-                      data-role={result.role}
-                    >
-                      <span className="dsh-atlas-dev-collection-result-target">
-                        {result.role === 'prerequisite'
-                          ? t('collectionPrerequisiteItem', { name: targetLabel(result.target) })
-                          : targetLabel(result.target)}
-                      </span>
-                      <span className="dsh-atlas-dev-collection-outcome" data-outcome={result.outcome}>
-                        {resultOutcomeLabel(result, t)}
-                      </span>
-                      {detail !== undefined && (
-                        <span className="dsh-atlas-dev-collection-result-detail">{detail}</span>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          )}
-          {snapshot.collections.length === 0 && editor === undefined && (
-            <p className="dsh-atlas-dev-status">{t('collectionsEmpty')}</p>
-          )}
-          {snapshot.collections.some(collection => collection.state === 'mixed') && editor === undefined && (
-            <p className="dsh-atlas-dev-status">{t('collectionDragHint')}</p>
-          )}
-          {snapshot.collections.length > 0 && (
-            <ul className="dsh-atlas-dev-collections-list">
-              {snapshot.collections.map(collection => {
-                const totalValid = collection.onCount + collection.offCount
-                return (
-                  <li
-                    key={collection.id}
-                    className="dsh-atlas-dev-collection-row"
-                    data-atlas-dev-collection={collection.id}
-                    data-atlas-dev-collection-state={collection.state}
-                  >
-                    <div className="dsh-atlas-dev-collection-row-main">
-                      <div className="dsh-atlas-dev-collection-copy">
-                        <div className="dsh-atlas-dev-label">
-                          <span>{collection.name}</span>
-                          <span
-                            className="dsh-atlas-dev-count"
-                            data-partial={collection.state === 'mixed' ? '' : undefined}
-                          >
-                            {collection.onCount}/{totalValid}
-                          </span>
-                          {collection.unavailableCount > 0 && (
-                            <Tag tone="warning" className="dsh-atlas-dev-tag">
-                              {t('collectionStatusUnavailable', { count: collection.unavailableCount })}
-                            </Tag>
-                          )}
-                          {collection.blockedCount > 0 && (
-                            <Tag tone="warning" className="dsh-atlas-dev-tag">
-                              {t('collectionStatusBlocked', { count: collection.blockedCount })}
-                            </Tag>
-                          )}
-                        </div>
-                        <p className="dsh-atlas-dev-status">
-                          {collectionStateLabel(collection.state, t)}
-                        </p>
-                      </div>
-                      <div className="dsh-atlas-dev-control">
-                        <CollectionSwitch
-                          name={collection.name}
-                          state={collection.state}
-                          disabled={controlsDisabled || editor !== undefined}
-                          t={t}
-                          onTarget={(command) => { void handleToggle(collection, command) }}
-                        />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="dsh-atlas-dev-collection-edit"
-                          data-atlas-dev-collection-edit={collection.id}
-                          disabled={controlsDisabled || editor !== undefined}
-                          onClick={() => { openEdit(collection) }}
-                        >
-                          {t('collectionEdit')}
-                        </Button>
-                      </div>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {editor !== undefined && (
-            <section
-              className="dsh-atlas-dev-collection-editor"
-              data-atlas-dev-collection-editor={editor.mode}
-              aria-label={editor.mode === 'new' ? t('collectionNew') : t('collectionEdit')}
-            >
-              <div className="dsh-atlas-dev-collection-field">
-                <label className="dsh-atlas-dev-field-label" htmlFor={nameId}>{t('collectionName')}</label>
-                <Input
-                  type="text"
-                  id={nameId}
-                  className="dsh-atlas-dev-collection-name"
-                  value={editor.name}
-                  placeholder={t('collectionNamePlaceholder')}
-                  maxLength={80}
-                  disabled={disabled || localBusy}
-                  onChange={(event) => {
-                    const name = event.currentTarget.value
-                    setEditor(previous => previous === undefined ? previous : { ...previous, name })
-                    setEditorError(undefined)
-                  }}
+      {snapshot?.available === false && (
+        <p className="dsh-atlas-dev-status">{t('collectionStorageUnavailable')}</p>
+      )}
+      {snapshot?.available === true && !canOperate && (
+        <p className="dsh-atlas-dev-status">{t('collectionReadDenied')}</p>
+      )}
+      {snapshot?.available === true && collections.length === 0 && (
+        <p className="dsh-atlas-dev-status dsh-atlas-dev-collections-empty">{t('collectionsEmpty')}</p>
+      )}
+
+      {snapshot?.available === true && collections.length > 0 && (
+        <ul className="dsh-atlas-dev-list" aria-labelledby={headingId}>
+          {collections.map((collection) => {
+            const running = operation?.state === 'running' && operation.collectionId === collection.id ? operation : undefined
+            const pendingTarget = running?.command
+              ?? (requesting?.collectionId === collection.id ? requesting.command : undefined)
+            const issues = showIssues && operation?.collectionId === collection.id
+              ? {
+                  operation,
+                  results: finishedIssues,
+                  onRetry: () => { void toggle(collection, operation.command) },
+                  onDismiss: () => { setDismissedOperationId(operation.id) },
+                }
+              : undefined
+            return (
+              <CollectionRow
+                  key={collection.id}
+                  collection={collection}
+                  display={display}
+                  expanded={expanded.has(collection.id)}
+                  controlsDisabled={controlsDisabled}
+                  t={t}
+                  onToggleExpanded={() => { toggleExpanded(collection.id) }}
+                  onToggle={(command) => { void toggle(collection, command) }}
+                  onEdit={() => { if (!controlsDisabled) setEditor({ mode: 'edit', collection }) }}
+                  {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+                  {...(running !== undefined ? { running } : {})}
+                  {...(issues !== undefined ? { issues } : {})}
+                  {...(actionError?.collectionId === collection.id ? { error: t(actionError.label) } : {})}
                 />
-              </div>
-              <div className="dsh-atlas-dev-collection-field">
-                <h5 className="dsh-atlas-dev-collection-editor-title">{t('collectionMembers')}</h5>
-                <Input
-                  type="search"
-                  className="dsh-atlas-dev-collection-search"
-                  value={editor.search}
-                  placeholder={t('collectionSearch')}
-                  aria-label={t('collectionSearch')}
-                  disabled={disabled || localBusy}
-                  onChange={(event) => {
-                    const nextSearch = event.currentTarget.value
-                    setEditor(previous => previous === undefined ? previous : { ...previous, search: nextSearch })
-                  }}
-                />
-                {visiblePackages.length === 0 ? (
-                  <p className="dsh-atlas-dev-status">{t('collectionNoMatches')}</p>
-                ) : (
-                  <ul className="dsh-atlas-dev-collection-packages">
-                    {visiblePackages.map(({ bundle, title, rows }) => {
-                      const bundleKey = targetKey({ kind: 'bundle', packageName: bundle.packageName })
-                      const bundleSelected = editor.selected.has(bundleKey)
-                      return (
-                        <li
-                          key={bundle.packageName}
-                          className="dsh-atlas-dev-collection-package"
-                          data-atlas-dev-collection-package={bundle.packageName}
-                        >
-                          <div className="dsh-atlas-dev-collection-package-head">
-                            <span className="dsh-atlas-dev-collection-package-title">{title}</span>
-                            <label className="dsh-atlas-dev-collection-check">
-                              <input
-                                type="checkbox"
-                                data-atlas-dev-collection-bundle={bundle.packageName}
-                                checked={bundleSelected}
-                                disabled={disabled || localBusy}
-                                onChange={(event) => { setBundleSelected(bundle.packageName, event.currentTarget.checked) }}
-                              />
-                              <span>{t('collectionWholeBundle')}</span>
-                            </label>
-                          </div>
-                          {!bundleSelected && rows.length > 0 && (
-                            <ul className="dsh-atlas-dev-collection-rows">
-                              {rows.map((row) => {
-                                const rowKey = targetKey({ kind: 'row', packageName: bundle.packageName, rowId: row.rowId })
-                                return (
-                                  <li key={row.rowId}>
-                                    <label className="dsh-atlas-dev-collection-check">
-                                      <input
-                                        type="checkbox"
-                                        data-atlas-dev-collection-row={`${bundle.packageName}#${row.rowId}`}
-                                        checked={editor.selected.has(rowKey)}
-                                        disabled={disabled || localBusy}
-                                        onChange={(event) => {
-                                          setRowSelected(bundle.packageName, row.rowId, event.currentTarget.checked)
-                                        }}
-                                      />
-                                      <span>{rowTitleOf(bundle.packageName, row.rowId)}</span>
-                                    </label>
-                                  </li>
-                                )
-                              })}
-                            </ul>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-                {staleSelected.length > 0 && (
-                  <div className="dsh-atlas-dev-collection-stale">
-                    <h6 className="dsh-atlas-dev-collection-editor-subtitle">{t('collectionUnavailableMembers')}</h6>
-                    <ul className="dsh-atlas-dev-collection-rows">
-                      {staleSelected.map(([key, target]) => (
-                        <li key={key}>
-                          <label className="dsh-atlas-dev-collection-check">
-                            <input
-                              type="checkbox"
-                              data-atlas-dev-collection-stale={key}
-                              checked
-                              disabled={disabled || localBusy}
-                              onChange={() => { removeSelected(key) }}
-                            />
-                            <span>{targetLabel(target)}</span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-              {prerequisiteNames.length > 0 && (
-                <p className="dsh-atlas-dev-status" data-atlas-dev-collection-prerequisites="">
-                  {t('collectionPrerequisiteNote', { names: prerequisiteNames.map(bundleTitleOf).join(', ') })}
-                </p>
-              )}
-              {editorError !== undefined && (
-                <p className="dsh-atlas-dev-status" data-error="" role="alert">{t(editorError)}</p>
-              )}
-              <div className="dsh-atlas-dev-collection-editor-actions">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="dsh-atlas-dev-collection-save"
-                  data-atlas-dev-collection-save=""
-                  disabled={disabled || localBusy || !canOperate}
-                  onClick={() => { void handleSave() }}
-                >
-                  {t('collectionSave')}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-atlas-dev-collection-cancel=""
-                  disabled={disabled || localBusy}
-                  onClick={closeEditor}
-                >
-                  {t('collectionCancel')}
-                </Button>
-                {editor.mode === 'edit' && !deleteConfirm && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="dsh-atlas-dev-collection-delete"
-                    data-atlas-dev-collection-delete=""
-                    disabled={disabled || localBusy || !canOperate}
-                    onClick={() => { setDeleteConfirm(true) }}
-                  >
-                    {t('collectionDelete')}
-                  </Button>
-                )}
-              </div>
-              {deleteConfirm && editor.mode === 'edit' && (
-                <div className="dsh-atlas-dev-collection-delete-confirm" role="group">
-                  <p className="dsh-atlas-dev-status" role="alert">
-                    {t('collectionDeleteConfirm', { name: editor.name.trim() })}
-                  </p>
-                  <div className="dsh-atlas-dev-collection-editor-actions">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      data-atlas-dev-collection-delete-confirm=""
-                      disabled={disabled || localBusy || !canOperate}
-                      onClick={() => { void handleDelete() }}
-                    >
-                      {t('collectionDelete')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={disabled || localBusy}
-                      onClick={() => { setDeleteConfirm(false) }}
-                    >
-                      {t('collectionCancel')}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
-        </>
+            )
+          })}
+        </ul>
+      )}
+
+      {editor !== undefined && snapshot !== undefined && (
+        <CollectionEditor
+          key={editor.mode === 'edit' ? editor.collection.id : 'new'}
+          request={editor}
+          catalog={snapshot.catalog}
+          display={display}
+          bundleTitle={bundleTitle}
+          rowTitle={rowTitle}
+          disabled={disabled}
+          canOperate={canOperate}
+          t={t}
+          onClose={() => { setEditor(undefined) }}
+          onSaved={(next) => {
+            setSnapshot(next)
+            setEditor(undefined)
+          }}
+        />
       )}
     </section>
   )

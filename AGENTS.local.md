@@ -30,7 +30,8 @@ without circular self-replacement.
 - [src/lib/collection-types.ts](src/lib/collection-types.ts), [src/lib/collection-store.ts](src/lib/collection-store.ts)
   and [src/lib/collection-service.ts](src/lib/collection-service.ts) implement collection validation,
   the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
-  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and three-state switch.
+  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and its editor dialog;
+  [src/client/collection-switch.tsx](src/client/collection-switch.tsx) holds the three-state switch and its gestures.
 - Keep the plugin detail page short.
   Set `meta.title` and `meta.description` in `locale/*.json` for the DSH interface language.
   Use `meta.detail` in each locale (`docs/DETAIL.<lang>.md`) to explain first-run setup.

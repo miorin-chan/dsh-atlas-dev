@@ -1,9 +1,14 @@
 # Third-party notices
 
-Development Modular Improvement Plan uses `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5` components (`Button`,
-`Input`, `SegmentedControl`, `StateDot`, `Tag`, `Tooltip`, `PluginArtworkDefault`, `PluginArtworkSubagent`,
-`IconChevronRightOutlineRegular`, `IconChevronsUpDownOutlineMedium`, and `IconRightUpOutlineRegular`).
+Development Modular Improvement Plan uses `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.3` components (`Button`,
+`Checkbox`, `Input`, `Modal`, `SegmentedControl`, `StateDot`, `Tag`, `Tooltip`, `PluginArtworkDefault`,
+`PluginArtworkSubagent`, `IconChevronRightOutlineRegular`, `IconChevronsUpDownOutlineMedium`, `IconCloseOutlineRegular`,
+`IconEditOutlineRegular`, `IconPlusOutlineRegular`, `IconRightUpOutlineRegular`, and `IconSearchOutlineRegular`).
 Its collapse-all inward chevron icon mirrors `IconChevronsUpDownOutlineMedium` from the same package.
+The three-state collection switch adapts the track, thumb, colors, focus ring, and disabled dimming
+of `Switch` (`src/client/Switch.tsx`, `Switch.module.css`) and the indeterminate dash of `Checkbox` from that package.
+The collection editor's danger buttons follow `.danger` and `.dangerButton`
+in `@deepseek-ai/dsh-client-ui-plugin-manager@0.3.0-rc.3` (`src/client/PluginManagerPage.module.css`).
 
 MIT License
 
