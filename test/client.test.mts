@@ -110,10 +110,17 @@ const testPrimitivesStub = {
     'data-state-dot-size': size,
     className,
   }),
+  Switch: ({ checked, disabled, label, title, describedBy, onChange }: {
+    checked: boolean; disabled: boolean; label: string; title?: string; describedBy: string; onChange: (checked: boolean) => void
+  }) => createElement('button', {
+    type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy,
+    disabled, title, onClick: () => { if (!disabled) onChange(!checked) },
+  }),
   Tag: ({ tone, className, children }: Record<string, unknown>) => createElement('span', {
     'data-tag-tone': tone,
     className,
   }, children as never),
+  Toast: ({ text }: { text: string }) => createElement('div', { 'data-test-toast': '' }, text),
   Tooltip: ({
     children,
     label,
@@ -292,6 +299,12 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
   const openedBundles: string[] = []
   const originalFetch = globalThis.fetch
   let finishStandaloneSwitch: (() => void) | undefined
+  let holdSource: Promise<void> | undefined
+  let releaseEntry!: () => void
+  let watchedEnabled = true
+  let sessionEnabled = false
+  let nextEnabled = true
+  const writes: Array<[string, boolean]> = []
 
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; packageName?: string; memberName?: string; mode?: string }
@@ -361,7 +374,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
                 {
                   packageName: '@miorin/dsh-atlas-session',
                   installed: true,
-                  enabled: false,
+                  enabled: sessionEnabled,
                   official: false,
                   isAggregate: true,
                   manageable: true,
@@ -457,6 +470,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
       await new Promise<void>(resolve => { finishStandaloneSwitch = resolve })
       return { async json() { return { ok: false, error: 'switch-failed', detail: 'fixture failure' } } } as Response
     }
+    if (body.action === 'switch-member') await holdSource
     return {
       async json() {
         return {
@@ -523,6 +537,28 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     },
     remote: {
       pluginManager: {
+        async listPlugins() {
+          return { ok: true, value: [
+            { entryId: 'watched/entry', enabled: watchedEnabled, fiberPhase: 'active' },
+            { entryId: 'draft/entry', enabled: true, fiberPhase: 'active' },
+            { entryId: 'draft/other', enabled: false, fiberPhase: null },
+            ...(sessionEnabled ? [{ entryId: 'next/entry', enabled: nextEnabled, fiberPhase: 'active' }] : []),
+          ] }
+        },
+        async setBundleEnabled(name: string, enabled: boolean) {
+          writes.push([name, enabled])
+          sessionEnabled = enabled
+          return { ok: true, value: { application: 'applied' } }
+        },
+        async setPluginEnabled(id: string, enabled: boolean) {
+          writes.push([id, enabled])
+          if (id === 'next/entry') nextEnabled = enabled
+          else {
+            await new Promise<void>(resolve => { releaseEntry = resolve })
+            watchedEnabled = enabled
+          }
+          return { ok: true, value: { application: 'applied' } }
+        },
         async listBundles(...args: unknown[]) {
           if (args.length !== 1) {
             throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
@@ -531,20 +567,24 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
           return {
             ok: true,
             value: [
-              { name: '@miorin/dsh-atlas-atlas', meta: { title: 'Atlas Manager', icon: 'data:image/svg+xml,atlas' }, rows: [] },
+              { name: '@miorin/dsh-atlas-atlas', enabled: true, meta: { title: 'Atlas Manager', icon: 'data:image/svg+xml,atlas' }, rows: [] },
               {
                 name: '@miorin/dsh-atlas-list',
+                enabled: true,
                 meta: { title: 'List Atlas' },
                 rows: [
-                  { rowId: 'watched', moduleName: '@miorin/dsh-watched-sessions', meta: { title: 'Watched Sessions', icon: 'data:image/svg+xml,watched' } },
-                  { rowId: 'draft', moduleName: '@miorin/dsh-session-draft', meta: { title: 'Session Draft' } },
+                  { rowId: 'watched', entryId: 'watched/entry', moduleName: '@miorin/dsh-watched-sessions/extra', meta: { title: 'Watched Sessions', icon: 'data:image/svg+xml,watched' } },
+                  { rowId: 'draft', entryId: 'draft/entry', moduleName: '@miorin/dsh-session-draft', meta: { title: 'Session Draft' } },
+                  { rowId: 'draft-2', entryId: 'draft/other', moduleName: '@miorin/dsh-session-draft/other' },
                 ],
               },
               {
                 name: '@miorin/dsh-atlas-session',
+                enabled: sessionEnabled,
+                readOnlyReason: sessionEnabled ? 'management-required' : undefined,
                 meta: { title: 'Session Atlas' },
                 rows: [
-                  { rowId: 'next', moduleName: '@miorin/dsh-next-actions', meta: { title: 'Next Actions' } },
+                  { rowId: 'next', entryId: sessionEnabled ? 'next/entry' : undefined, moduleName: '@miorin/dsh-next-actions', meta: { title: 'Next Actions' } },
                 ],
               },
             ],
@@ -620,6 +660,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(tabView!.root.findByType('input').props.value, '/repos')
     assert.ok(tabView!.root.findByProps({ 'data-atlas-dev-collections': '' }))
     assert.equal(tabView!.root.findAllByType('h2').length, 1)
+    assert.ok(tabView!.root.findByProps({ 'data-plugin-toggle-bundle': '@miorin/dsh-atlas-list' }))
     assert.equal(tabView!.root.findAllByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-dev' }).length, 0)
     tabView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-list' }).props.onClick()
     assert.deepEqual(fromDev, ['@miorin/dsh-atlas-list'])
@@ -659,6 +700,9 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
 
     const sessionRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-session' })
     assert.equal(sessionRow.props['data-bundle-state'], 'off')
+    assert.equal(sessionRow.findByProps({ role: 'switch' }).props['aria-checked'], false)
+    assert.equal(textContent(sessionRow.findByProps({ className: 'dsh-plugin-phase' })), 'partOff')
+    assert.equal(sessionRow.findAll(n => n.type === 'p' && n.children.includes('disabled')).length, 0)
 
     // Open-bundle jump arrow triggers pluginNavigation.openBundle.
     pageView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-atlas' }).props.onClick()
@@ -675,6 +719,21 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(watchedMemberRow.findByType('img').props.src, 'data:image/svg+xml,watched')
     const draftMemberRow = listBody.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
     assert.ok(draftMemberRow.findByProps({ 'data-artwork': 'subagent' }))
+    assert.equal(draftMemberRow.findAllByProps({ role: 'switch' }).length, 0, 'two patch rows share this checkout')
+    const watched = () => watchedMemberRow.findByProps({ 'data-plugin-toggle-row': 'watched' })
+    const watchedSwitch = () => watched().findByProps({ role: 'switch' })
+    assert.equal(textContent(watched()), 'rowPhaseActive')
+    assert.equal(watchedSwitch().props['aria-checked'], true)
+    assert.equal(watchedSwitch().props['aria-describedby'], watched().findByProps({ className: 'dsh-plugin-phase' }).props.id)
+    await act(async () => { watchedSwitch().props.onClick() })
+    assert.deepEqual(writes, [['watched/entry', false]])
+    assert.equal(atlasRow.findByProps({ 'data-segment-value': 'local' }).props.disabled, true)
+    assert.equal(draftMemberRow.findByProps({ 'data-segment-value': 'local' }).props.disabled, true)
+    assert.equal(listRow.findByProps({ 'data-atlas-dev-promote': '@miorin/dsh-atlas-list' }).props.disabled, true)
+    await act(async () => { releaseEntry() })
+    assert.equal(textContent(watched()), 'partOff')
+    assert.equal(watchedSwitch().props['aria-checked'], false)
+    assert.equal(pageView!.root.findByProps({ 'data-atlas-dev-expand': '@miorin/dsh-atlas-list' }).props['aria-expanded'], true)
 
     // Master expand-all expands remaining aggregates, then collapses all when pressed again.
     await act(async () => {
@@ -682,7 +741,19 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     })
     const sessionBody = pageView!.root.findByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-session' })
     assert.equal(sessionBody.findAllByProps({ role: 'tablist' }).length, 0)
+    assert.equal(sessionBody.findAllByProps({ role: 'switch' }).length, 0)
+    assert.equal(textContent(sessionBody.findByProps({ 'data-plugin-toggle-row': 'next' })), 'partOff')
     assert.ok(sessionBody.findAll(n => n.type === 'p' && n.children.includes('parentNpmHint')).length > 0)
+    // A protected npm bundle still permits direct changes to an independently writable plugin.
+    const sessionSwitch = () => sessionRow.findByProps({ 'data-plugin-toggle-bundle': '@miorin/dsh-atlas-session' }).findByProps({ role: 'switch' })
+    await act(async () => { sessionSwitch().props.onClick() })
+    assert.equal(sessionSwitch().props.disabled, true)
+    assert.equal(sessionBody.findAllByProps({ role: 'tablist' }).length, 0)
+    assert.equal(sessionBody.findByProps({ role: 'switch' }).props.disabled, false)
+    await act(async () => { sessionBody.findByProps({ role: 'switch' }).props.onClick() })
+    assert.deepEqual(writes.slice(1), [['@miorin/dsh-atlas-session', true], ['next/entry', false]])
+    assert.equal(sessionBody.findByProps({ role: 'switch' }).props['aria-checked'], false)
+    assert.equal(fetchRequests.some(request => request.action === 'switch-member'), false)
     await act(async () => {
       pageView!.root.findByProps({ 'data-atlas-dev-expand-all': '' }).props.onClick()
     })
@@ -704,11 +775,16 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     await act(async () => {
       pageView!.root.findByProps({ 'data-atlas-dev-expand': '@miorin/dsh-atlas-list' }).props.onClick()
     })
+    let releaseSource!: () => void
+    holdSource = new Promise(resolve => { releaseSource = resolve })
     await act(async () => {
       pageView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
         .findByProps({ 'data-segment-value': 'local' })
         .props.onClick()
     })
+    assert.ok(pageView!.root.findAllByProps({ role: 'switch' }).every(control => control.props.disabled))
+    await act(async () => { releaseSource() })
+    assert.equal(atlasRow.findByProps({ role: 'switch' }).props.disabled, false)
     assert.ok(fetchRequests.some(req =>
       req.action === 'switch-member'
       && req.packageName === '@miorin/dsh-atlas-list'
@@ -850,6 +926,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assertSurfaceClassesCovered(listDetailView!, detailSectionCss, 'LocalDevDetailSection')
 
     assert.match(panelCss, /\.dsh-atlas-dev-panel\b/)
+    assert.match(panelCss, /\.dsh-plugin-switches\b/)
     assert.match(panelCss, /\.dsh-atlas-dev-sr-only\b/)
     assert.match(panelCss, /\.dsh-atlas-dev-diag\b/)
     assert.match(panelCss, /@media \(prefers-reduced-motion: reduce\)/)
@@ -876,6 +953,8 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-panel\b/)
     assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-path-input\b/)
     assert.doesNotMatch(detailSectionCss, /\.dsh-atlas-dev-tags\b/)
+    assert.doesNotMatch(detailSectionCss, /\.dsh-plugin-switches\b/)
+    assert.equal(listDetailView!.root.findAllByProps({ role: 'switch' }).length, 0, 'other bundles have native row switches')
     assert.ok(badgeCss.length + actionCss.length + detailSectionCss.length < panelCss.length)
 
     const draftRow = listDetailView!.root.findByProps({ 'data-local-dev-member': '@miorin/dsh-session-draft' })
@@ -1596,7 +1675,7 @@ interface MountedCollections {
 async function mountCollectionsPanel(
   bundleMeta: readonly Record<string, unknown>[],
   answer: (body: Record<string, unknown>) => unknown,
-  options?: Parameters<typeof create>[1],
+  { pluginManager, ...options }: Parameters<typeof create>[1] & { pluginManager?: Record<string, unknown> } = {},
 ): Promise<MountedCollections> {
   const effects: Array<() => void> = []
   const requests: Array<Record<string, unknown>> = []
@@ -1626,7 +1705,7 @@ async function mountCollectionsPanel(
       on: () => () => {},
       get: () => undefined,
       remote: {
-        pluginManager: { listBundles: async () => ({ ok: true, value: bundleMeta }) },
+        pluginManager: { listBundles: async () => ({ ok: true, value: bundleMeta }), ...pluginManager },
         $on: () => () => {},
       },
       configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
@@ -1835,6 +1914,9 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.deepEqual(toggles().slice(3), [[MIXED, 'on'], [PAIR, 'off'], [PAIR, 'on']])
 
     // While a request is in flight its switch keeps focus and shows the target; the rest lock.
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': MIXED }).props.onClick() })
+    const direct = () => row(MIXED).findByProps({ 'data-plugin-toggle-bundle': '@scope/a' }).findByProps({ role: 'switch' })
+    assert.equal(direct().props.disabled, false)
     let release!: () => void
     hold = new Promise(resolve => { release = resolve })
     await key(PAIR, 'ArrowLeft')
@@ -1844,12 +1926,14 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.equal(switchFor(PAIR).props['data-state'], 'off')
     assert.equal(switchFor(PAIR).props['data-pending'], '')
     assert.equal(switchFor(LEFT).props.disabled, true)
+    assert.equal(direct().props.disabled, true)
     assert.equal(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.disabled, true)
     await key(PAIR, 'ArrowRight')
     release()
     hold = undefined
     await settle()
     assert.deepEqual(toggles().slice(6), [[PAIR, 'off']])
+    assert.equal(direct().props.disabled, false)
     assert.equal(switchFor(PAIR).props['aria-disabled'], undefined)
     assert.equal(switchFor(PAIR).props['data-pending'], undefined)
     assert.equal(switchFor(PAIR).props['data-state'], 'off')
@@ -1890,6 +1974,220 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     })
     assert.equal(issueBlocks().length, 0)
     assert.equal(toggles().length, before)
+  } finally {
+    close()
+  }
+})
+
+test('live switches refresh saved members and keep the editor search, selection, undo and draft independent', async () => {
+  const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const row = { rowId: 'feature', entryId: 'runtime:31', moduleName: '@scope/widget', meta: { title: 'Widget' } }
+  const alpha = { name: 'alpha', enabled: true, rows: [row] }
+  const beta = { name: 'beta', enabled: false, rows: [] }
+  const targets = [
+    { kind: 'row', packageName: alpha.name, rowId: row.rowId },
+    { kind: 'bundle', packageName: beta.name },
+  ]
+  const writes: Array<[string, boolean]> = []
+  const enabling = Promise.withResolvers<void>()
+  const saving = Promise.withResolvers<void>()
+  let running = true
+  const { view, requests, close } = await mountCollectionsPanel([alpha, beta], async body => {
+    if (body.action === 'save') await saving.promise
+    else if (body.action !== 'snapshot') return undefined
+    const states = [alpha.enabled && running, beta.enabled]
+    const onCount = states.filter(Boolean).length
+    return {
+      available: true,
+      catalog: [alpha, beta].map(({ name, enabled, rows }) => ({ packageName: name, enabled, rows })),
+      collections: [{
+        id, name: 'Saved', revision: 1, createdAt: 1, onCount, offCount: 2 - onCount, unavailableCount: 0, blockedCount: 0,
+        state: onCount === 0 ? 'off' : onCount === 2 ? 'on' : 'mixed',
+        members: targets.map((target, index) => ({ target, status: states[index] ? 'on' : 'off' })),
+      }],
+    }
+  }, {
+    pluginManager: {
+      listPlugins: async () => ({ ok: true, value: [{ entryId: row.entryId, enabled: running, fiberPhase: 'active' }] }),
+      async setPluginEnabled(entry: string, enabled: boolean) {
+        writes.push([entry, enabled])
+        running = enabled
+        return { ok: true, value: { application: 'applied' } }
+      },
+      async setBundleEnabled(name: string, enabled: boolean) {
+        writes.push([name, enabled])
+        await enabling.promise
+        if (name === beta.name) beta.enabled = enabled
+        else alpha.enabled = enabled
+        return { ok: true, value: { application: 'restart-required', restartReason: 'no-hmr' } }
+      },
+    },
+  })
+  try {
+    const get = (key: string, value: string | number = '') => view.root.findByProps({ [`data-atlas-dev-collection-${key}`]: value })
+    const toggle = (item: ReactTestInstance) => item.findByProps({ role: 'switch' })
+    const click = async (button: ReactTestInstance) => {
+      assert.ok(!button.props.disabled)
+      await act(async () => { button.props.onClick() })
+    }
+    const input = (type: string) => get('editor', 'edit').find(node => node.type === 'input' && node.props.type === type)
+    const type = async (type: string, value: string) => {
+      await act(async () => { input(type).props.onChange({ currentTarget: { value } }) })
+    }
+    const savedRow = () => get('member', 'row:alpha#feature')
+    const savedBundle = () => get('member', 'bundle:beta')
+    await click(get('expand', id))
+    assert.match(textContent(savedRow()), /rowPhaseActive/)
+    await click(toggle(savedRow()))
+    assert.equal(get('switch', 'off').props['aria-checked'], false)
+    assert.match(textContent(savedRow()), /partOff/)
+    await click(toggle(savedBundle()))
+    assert.equal(get('switch', 'off').props.disabled, true)
+    assert.equal(get('edit', id).props.disabled, true)
+    assert.equal(toggle(savedRow()).props.disabled, true)
+    await act(async () => { enabling.resolve() })
+    assert.equal(get('switch', 'mixed').props['aria-checked'], 'mixed')
+    assert.match(textContent(savedBundle()), /collectionMemberOn/)
+    assert.equal(textContent(view.root.findByProps({ 'data-test-toast': '' })), 'restartNotice')
+
+    await click(get('edit', id))
+    await type('text', 'New name')
+    await type('search', 'widget')
+    const child = () => get('row', 'alpha#feature')
+    const parent = () => get('package', 'alpha').findByProps({ 'data-plugin-toggle-bundle': 'alpha' })
+    const choice = (scope: ReactTestInstance) => scope.findByProps({ className: 'dsh-atlas-dev-picker-choice' })
+    assert.equal(get('rows', 'alpha').props['aria-expanded'], true)
+    for (const button of get('editor', 'edit').findAllByType('button')) {
+      assert.equal(button.findAll(node => node !== button && node.type === 'button').length, 0)
+    }
+    assert.equal(choice(child()).props['aria-pressed'], true)
+    await click(toggle(child()))
+    assert.equal(choice(child()).props['aria-pressed'], true)
+    assert.equal(toggle(savedRow()).props['aria-checked'], true)
+    assert.equal(input('search').props.value, 'widget')
+    await click(get('filter'))
+    await click(choice(get('package', 'beta')))
+    await type('search', 'feature')
+    await click(toggle(parent()))
+    assert.equal(input('search').props.value, 'feature')
+    assert.ok(get('selected', 1))
+    assert.ok(get('prerequisites'))
+    assert.equal(child().findAllByProps({ role: 'switch' }).length, 0)
+    assert.equal(choice(child()).props['aria-pressed'], true)
+    assert.equal(textContent(view.root.findByProps({ 'data-test-toast': '' })), 'restartNotice')
+    await click(toggle(parent()))
+    assert.equal(toggle(child()).props['aria-checked'], true)
+    await click(get('undo', 'bundle:beta'))
+    assert.ok(get('selected', 2))
+    await click(get('filter'))
+    assert.equal(input('text').props.value, 'New name')
+    assert.equal(input('search').props.value, 'widget')
+    assert.equal(get('rows', 'alpha').props['aria-expanded'], true)
+    assert.deepEqual(writes, [['runtime:31', false], ['beta', true], ['runtime:31', true], ['alpha', false], ['alpha', true]])
+    assert.equal(requests.some(request => ['save', 'toggle', 'delete'].includes(String(request.action))), false)
+
+    await click(get('save'))
+    assert.equal(toggle(child()).props.disabled, true)
+    assert.equal(toggle(savedBundle()).props.disabled, true)
+    await act(async () => { saving.resolve() })
+    const payload = requests.find(request => request.action === 'save')!
+    assert.equal(payload.name, 'New name')
+    assert.deepEqual(payload.members, targets)
+    assert.equal(payload.expectedRevision, 1)
+    assert.equal(toggle(savedBundle()).props.disabled, false)
+  } finally {
+    close()
+  }
+})
+
+test('per-target access, missing entries and failed plugin reads never expose stale switches or bypass collection protections', async () => {
+  const id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const self = '@miorin/dsh-atlas-dev'
+  const row = { rowId: 'one', entryId: 'live', moduleName: '@scope/one' }
+  const members = [
+    { target: { kind: 'row', packageName: 'parent', rowId: 'one' }, status: 'on' },
+    { target: { kind: 'bundle', packageName: 'standalone' }, status: 'on' },
+    { target: { kind: 'bundle', packageName: self }, status: 'blocked', reason: 'self' },
+    { target: { kind: 'bundle', packageName: 'protected' }, status: 'blocked', reason: 'management-required' },
+    { target: { kind: 'bundle', packageName: 'removed' }, status: 'unavailable' },
+  ]
+  const meta = ['parent', 'standalone', self, 'protected', 'removed'].map(name => ({ name, enabled: true, rows: name === 'parent' ? [row] : [] }))
+  let reads = 0
+  let rejectRead = false
+  let rejectBundles = false
+  let missingEntry = false
+  const { view, close } = await mountCollectionsPanel(meta, () => ({
+    available: true, catalog: [], collections: [{
+      id, name: 'Saved', revision: 1, createdAt: 1, onCount: 2, offCount: 0, blockedCount: 2, unavailableCount: 1, state: 'on', members,
+    }],
+  }), { pluginManager: {
+    async listBundles() {
+      if (rejectBundles) return { ok: false, error: { message: 'gateway/internal' } }
+      return { ok: true, value: meta }
+    },
+    async listPlugins() {
+      reads++
+      if (rejectRead) throw new Error('gateway/internal')
+      return { ok: true, value: missingEntry ? [] : [{ entryId: 'live', enabled: true, fiberPhase: 'active' }] }
+    },
+    async setPluginEnabled() { return { ok: true, value: { application: 'failed', error: { code: 'unaddressable' } } } },
+  } })
+  try {
+    const deny = async (action?: string) => {
+      const useRemoteAccess = (endpoint: string) => endpoint !== `pluginManager/${action}`
+      await act(async () => { view.update(createElement(view.root.type as never, { view: 'page', useRemoteAccess })) })
+    }
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': id }).props.onClick() })
+    const member = (key: string) => view.root.findByProps({ 'data-atlas-dev-collection-member': key })
+    const entry = () => member('row:parent#one')
+    const bundle = () => member('bundle:standalone').findByProps({ role: 'switch' })
+    assert.equal(view.root.findAllByProps({ role: 'switch' }).length, 2)
+    assert.match(textContent(member(`bundle:${self}`)), /collectionMemberSelf/)
+    assert.match(textContent(member('bundle:protected')), /collectionMemberReadOnly/)
+    assert.match(textContent(member('bundle:removed')), /collectionMemberUnavailable/)
+    await deny('setPluginEnabled')
+    assert.equal(entry().findByProps({ role: 'switch' }).props.disabled, true)
+    assert.equal(bundle().props.disabled, false)
+    await deny('setBundleEnabled')
+    assert.equal(bundle().props.disabled, true)
+    assert.equal(entry().findByProps({ role: 'switch' }).props.disabled, false)
+    await act(async () => { entry().findByProps({ role: 'switch' }).props.onClick() })
+    assert.match(textContent(view.root.findByProps({ 'data-test-toast': '' })), /failedRowDisable/)
+    assert.equal(entry().findByProps({ role: 'switch' }).props['aria-checked'], true)
+
+    const beforeRevoke = reads
+    await deny('listPlugins')
+    assert.equal(reads, beforeRevoke)
+    const retries = () => view.root.findAllByProps({ 'data-atlas-dev-inventory-retry': '' })
+    assert.equal(retries().length, 0)
+    assert.equal(entry().findAllByProps({ role: 'switch' }).length, 0)
+    assert.match(textContent(entry()), /collectionMemberOn/)
+    await deny()
+    assert.ok(entry().findByProps({ role: 'switch' }))
+    rejectRead = true
+    await act(async () => { entry().findByProps({ role: 'switch' }).props.onClick() })
+    assert.equal(entry().findAllByProps({ role: 'switch' }).length, 0)
+    assert.equal(bundle().props.disabled, false)
+    rejectRead = false
+    await act(async () => { retries()[0].props.onClick() })
+    assert.equal(retries().length, 0)
+    assert.ok(entry().findByProps({ role: 'switch' }))
+    missingEntry = true
+    await deny('listPlugins')
+    await deny()
+    assert.equal(entry().findAllByProps({ role: 'switch' }).length, 0)
+    assert.equal(bundle().props.disabled, false)
+    missingEntry = false
+    rejectBundles = true
+    await deny('listPlugins')
+    await deny()
+    assert.equal(view.root.findAllByProps({ role: 'switch' }).length, 0)
+    assert.match(textContent(member('bundle:standalone')), /collectionMemberOn/)
+    assert.match(textContent(entry()), /collectionMemberOn/)
+    rejectBundles = false
+    await act(async () => { retries()[0].props.onClick() })
+    assert.equal(retries().length, 0)
+    assert.equal(bundle().props.disabled, false)
   } finally {
     close()
   }

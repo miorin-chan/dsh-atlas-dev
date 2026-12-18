@@ -23,6 +23,7 @@ import {
 } from '../lib/local-dev-types.js'
 import type { DetailStore, SwitchRequest } from './detail-store.js'
 import { localDevErrorKey } from './labels.js'
+import type { PluginSwitches } from './plugin-switches.js'
 import type {
   RuntimeDiagnosticsSnapshot,
   RuntimeDiagnosticsStore,
@@ -263,12 +264,14 @@ function resolveMemberDisplay(
   bundleInfo: BundleInfo | undefined,
   memberName: string,
   resolveText?: ResolveTextFn,
-): { readonly title: string; readonly icon?: string } {
+): { readonly title: string; readonly icon?: string; readonly rowId?: string } {
   const rows = bundleInfo?.rows.filter(row => packageNameOf(row.moduleName) === memberName) ?? []
   const titledRow = rows.find(row => resolveDisplayText(row.meta?.title, resolveText) !== undefined) ?? rows[0]
   const iconRow = rows.find(row => typeof row.meta?.icon === 'string' && row.meta.icon !== '')
   return {
     title: resolveDisplayText(titledRow?.meta?.title, resolveText) ?? memberName,
+    // One source checkout can provide several independent patch rows.
+    rowId: rows.length === 1 ? rows[0].rowId : undefined,
     ...(typeof iconRow?.meta?.icon === 'string' && iconRow.meta.icon !== '' ? { icon: iconRow.meta.icon } : {}),
   }
 }
@@ -419,6 +422,7 @@ export function SourceSegmentedControl({
 export function MemberLocalDevList({
   status,
   bundleInfo,
+  switches,
   resolveText,
   busy,
   busyMemberName,
@@ -430,6 +434,7 @@ export function MemberLocalDevList({
 }: {
   readonly status: BundleLocalDevStatus
   readonly bundleInfo?: BundleInfo
+  readonly switches?: PluginSwitches
   readonly resolveText?: ResolveTextFn
   readonly busy: boolean
   readonly busyMemberName?: string
@@ -445,6 +450,7 @@ export function MemberLocalDevList({
       <ul className="dsh-atlas-dev-member-list">
         {status.members.map((member, index) => {
           const display = resolveMemberDisplay(bundleInfo, member.name, resolveText)
+          const toggle = display.rowId && member.name !== PACKAGE ? switches?.row(bundleInfo, display.rowId, display.title) : null
           const memberFaults = diagnostics
             ? diagnostics.forTarget({ packageName: status.packageName, memberName: member.name })
             : []
@@ -479,26 +485,29 @@ export function MemberLocalDevList({
                     </p>
                   )}
                 </div>
-                {status.mode === 'local' && (
+                {(status.mode === 'local' || toggle != null) && (
                   <div className="dsh-atlas-dev-member-control">
                     {busyMemberName === member.name && <StateDot state="ongoing" size={14} />}
-                    <SourceSegmentedControl
-                      compact
-                      id={`${idPrefix}-m-${index}`}
-                      value={member.mode}
-                      label={t('sourceControlLabel', { name: display.title })}
-                      disabled={busy || !canSwitch}
-                      npmDisabled={member.mode === 'local' && !member.canSwitchToNpm}
-                      localDisabled={member.mode === 'npm' && !member.canSwitchToLocal}
-                      localTitle={member.mode === 'npm' ? member.issue : undefined}
-                      t={t}
-                      onChange={next => onAction({
-                        action: 'switch-member',
-                        packageName: status.packageName,
-                        memberName: member.name,
-                        mode: next,
-                      })}
-                    />
+                    {status.mode === 'local' && (
+                      <SourceSegmentedControl
+                        compact
+                        id={`${idPrefix}-m-${index}`}
+                        value={member.mode}
+                        label={t('sourceControlLabel', { name: display.title })}
+                        disabled={busy || !canSwitch}
+                        npmDisabled={member.mode === 'local' && !member.canSwitchToNpm}
+                        localDisabled={member.mode === 'npm' && !member.canSwitchToLocal}
+                        localTitle={member.mode === 'npm' ? member.issue : undefined}
+                        t={t}
+                        onChange={next => onAction({
+                          action: 'switch-member',
+                          packageName: status.packageName,
+                          memberName: member.name,
+                          mode: next,
+                        })}
+                      />
+                    )}
+                    {toggle}
                   </div>
                 )}
               </div>

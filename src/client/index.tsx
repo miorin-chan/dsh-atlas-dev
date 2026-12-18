@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
-import type { BundleInfo, ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
+import type { BundleInfo, ClientRemote, PluginInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { PluginDetailProps, PluginTabProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -47,6 +47,7 @@ import {
   RuntimeDiagnosticsPill,
   SourceSegmentedControl,
 } from './local-dev-detail.js'
+import { PLUGIN_SWITCH_CSS, usePluginSwitches, type PluginSwitches } from './plugin-switches.js'
 import { registerPluginTab } from './plugin-tab.js'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
 import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
@@ -118,6 +119,7 @@ export function apply(ctx: ClientContext): void {
   }
 
   const t = ctx.locale.bind(NS)
+  const managerText = ctx.locale.bind('pluginManager')
   const subscribeLocale = (listener: () => void) => ctx.locale.subscribe(listener)
   const localeSnapshot = () => ctx.locale.getSnapshot()
   const resolveText = (text: Parameters<LocaleRuntime['resolveText']>[0]) => ctx.locale.resolveText(text)
@@ -152,6 +154,7 @@ export function apply(ctx: ClientContext): void {
   function BundleDevRow({
     status,
     bundleInfo,
+    switches,
     title,
     idPrefix,
     workspaceDirValid,
@@ -167,6 +170,7 @@ export function apply(ctx: ClientContext): void {
   }: {
     readonly status: BundleLocalDevStatus
     readonly bundleInfo?: BundleInfo
+    readonly switches: PluginSwitches
     readonly title: string
     readonly idPrefix: string
     readonly workspaceDirValid: boolean
@@ -185,6 +189,7 @@ export function apply(ctx: ClientContext): void {
     const isRowBusy = busyTarget?.packageName === status.packageName
     const isBundleBusy = isRowBusy && busyTarget?.memberName === undefined
     const busyMemberName = isRowBusy ? busyTarget?.memberName : undefined
+    const toggle = switches.bundle(bundleInfo, title)
 
     return (
       <li
@@ -226,7 +231,7 @@ export function apply(ctx: ClientContext): void {
                 </Tag>
               )}
             </div>
-            {!status.enabled && (
+            {!status.enabled && toggle == null && (
               <p className="dsh-atlas-dev-status">{t('disabled')}</p>
             )}
             {status.mode === 'npm' && workspaceDirValid && !status.localCheckoutAvailable && (
@@ -280,6 +285,7 @@ export function apply(ctx: ClientContext): void {
               t={t}
               onChange={next => onAction({ action: 'switch', packageName: status.packageName, mode: next })}
             />
+            {toggle}
           </div>
         </div>
 
@@ -292,6 +298,7 @@ export function apply(ctx: ClientContext): void {
             <MemberLocalDevList
               status={status}
               bundleInfo={bundleInfo}
+              switches={switches}
               resolveText={resolveText}
               busy={busy}
               busyMemberName={busyMemberName}
@@ -309,6 +316,7 @@ export function apply(ctx: ClientContext): void {
 
   function DevPanelContent({ useRemoteAccess, openPackage }: PanelProps) {
     const canSwitch = useCanSwitch(useRemoteAccess)
+    const canListPlugins = useRemoteAccess('pluginManager/listPlugins')
     const canSetBundles = useRemoteAccess('pluginManager/setBundleEnabled')
     const canSetPlugins = useRemoteAccess('pluginManager/setPluginEnabled')
     const settings = useSyncExternalStore(subscribeForm, formSnapshot, formSnapshot)
@@ -320,6 +328,8 @@ export function apply(ctx: ClientContext): void {
     const [justSaved, setJustSaved] = useState(false)
     const [overview, setOverview] = useState<LocalDevOverview>()
     const [bundleMeta, setBundleMeta] = useState<ReadonlyMap<string, BundleInfo>>(() => new Map())
+    const [plugins, setPlugins] = useState<readonly PluginInfo[]>([])
+    const [inventoryFailed, setInventoryFailed] = useState(false)
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<{ readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [busyTarget, setBusyTarget] = useState<BusyTarget>()
@@ -338,7 +348,10 @@ export function apply(ctx: ClientContext): void {
       void Promise.all([
         fetchLocalDevOverview(controller.signal),
         listAllBundles(manager).catch(() => ({ ok: false as const })),
-      ]).then(([overviewRes, listRes]) => {
+        canListPlugins && typeof manager.listPlugins === 'function'
+          ? manager.listPlugins().catch(() => undefined)
+          : undefined,
+      ]).then(([overviewRes, listRes, pluginRes]) => {
         if (controller.signal.aborted) return
         if (overviewRes.ok) {
           setOverview(overviewRes.value)
@@ -347,21 +360,33 @@ export function apply(ctx: ClientContext): void {
         } else {
           setLoadError({ code: overviewRes.error, detail: overviewRes.detail })
         }
-        if (listRes.ok && 'value' in listRes) {
-          setBundleMeta(new Map(listRes.value.map(item => [item.name, item])))
-          diagnostics.updateCatalog({ bundles: listRes.value })
-        }
+        const bundles = listRes.ok ? listRes.value : []
+        setBundleMeta(new Map(bundles.filter(item => item.name !== PACKAGE).map(item => [item.name, item])))
+        setPlugins(pluginRes?.ok ? pluginRes.value : [])
+        setInventoryFailed(!listRes.ok || (canListPlugins && typeof manager.listPlugins === 'function' && !pluginRes?.ok))
+        if (listRes.ok) diagnostics.updateCatalog({ bundles })
         setLoading(false)
       })
       return () => controller.abort()
-    }, [settings.value?.localWorkspaceDir, tick])
+    }, [settings.value?.localWorkspaceDir, tick, canListPlugins])
 
     const workspaceDir = draft ?? settings.value?.localWorkspaceDir ?? ''
     const pathValid = workspaceDir.trim() === '' || normalizeWorkspaceDir(workspaceDir) !== undefined
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
-    const sourceBusy = saving || busyTarget !== undefined
-    const busy = sourceBusy || collectionsBusy
+    const sourceBusy = loading || saving || busyTarget !== undefined
+    const switches = usePluginSwitches({
+      manager,
+      t: managerText,
+      enabledLabel: t('collectionMemberOn'),
+      deniedLabel: t('collectionReasonReadOnly'),
+      plugins: canListPlugins ? plugins : [],
+      canSetBundles,
+      canSetPlugins,
+      busy: sourceBusy || collectionsBusy,
+      refresh: emitUpdate,
+    })
+    const busy = sourceBusy || collectionsBusy || switches.busy
 
     async function saveWorkspaceDir() {
       const trimmed = workspaceDir.trim()
@@ -470,6 +495,7 @@ export function apply(ctx: ClientContext): void {
 
     return (
       <>
+        {switches.notice}
         {diagSnap.records.length > 0 && (
           <RuntimeDiagnosticsList
             records={diagSnap.records}
@@ -528,8 +554,15 @@ export function apply(ctx: ClientContext): void {
           t={t}
           resolveText={resolveText}
           bundleMeta={bundleMeta}
+          switches={switches}
+          inventoryRetry={inventoryFailed && <div role="alert" className="dsh-atlas-dev-collections-note">
+            <span className="dsh-atlas-dev-status" data-error="">{managerText('refreshError')}</span>
+            <Button variant="outline" size="sm" data-atlas-dev-inventory-retry="" disabled={busy} onClick={() => emitUpdate()}>
+              {t('retry')}
+            </Button>
+          </div>}
           canOperate={canSetBundles && canSetPlugins}
-          disabled={sourceBusy}
+          disabled={sourceBusy || switches.busy}
           refreshToken={tick}
           onBusyChange={setCollectionsBusy}
           onChanged={emitUpdate}
@@ -582,6 +615,7 @@ export function apply(ctx: ClientContext): void {
                 key={status.packageName}
                 status={status}
                 bundleInfo={bundleMeta.get(status.packageName)}
+                switches={switches}
                 title={resolveTitle(status.packageName)}
                 idPrefix={`${listId}-b-${index}`}
                 workspaceDirValid={overview?.workspaceDirValid ?? false}
@@ -607,7 +641,7 @@ export function apply(ctx: ClientContext): void {
     const canList = useRemoteAccess('pluginManager/listBundles')
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
-        <style>{PANEL_CSS}</style>
+        <style>{PANEL_CSS + PLUGIN_SWITCH_CSS}</style>
         {canList
           ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} />
           : <p className="dsh-atlas-dev-status">{t('readDenied')}</p>}

@@ -17,6 +17,7 @@ import {
   type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -50,11 +51,14 @@ import {
 } from './collections-api.js'
 import type { DevLabelKey } from './labels.js'
 import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
+import type { PluginSwitches } from './plugin-switches.js'
 
 interface PluginsCollectionsProps {
   readonly t: TranslateFn
   readonly resolveText: ResolveTextFn
   readonly bundleMeta: ReadonlyMap<string, BundleInfo>
+  readonly switches: PluginSwitches
+  readonly inventoryRetry: ReactNode
   readonly canOperate: boolean
   readonly disabled: boolean
   readonly refreshToken: number
@@ -65,6 +69,7 @@ interface PluginsCollectionsProps {
 /** Display text and artwork for a collection member, resolved from the installed bundle list. */
 interface TargetDisplay {
   readonly title: string
+  readonly bundle?: BundleInfo
   /** The saved package name or patch row ID, independent of the interface language. */
   readonly id: string
   /** The bundle a row member belongs to; absent for whole-bundle members. */
@@ -226,10 +231,12 @@ function CollectionMosaic({
 function CollectionMembers({
   collection,
   display,
+  switches,
   t,
 }: {
   readonly collection: CollectionView
   readonly display: DisplayResolver
+  readonly switches: PluginSwitches
   readonly t: TranslateFn
 }) {
   return (
@@ -237,6 +244,9 @@ function CollectionMembers({
       {collection.members.map((member) => {
         const shown = display(member.target)
         const status = memberStatus(member, t)
+        const toggle = member.status === 'blocked' || member.status === 'unavailable' ? null
+          : member.target.kind === 'bundle' ? switches.bundle(shown.bundle, shown.title)
+          : switches.row(shown.bundle, member.target.rowId, shown.title)
         return (
           <li
             key={targetKey(member.target)}
@@ -257,14 +267,14 @@ function CollectionMembers({
                 </div>
                 <TargetId shown={shown} />
               </div>
-              <span
-                className="dsh-atlas-dev-member-status"
-                data-status={member.status}
-                title={status.title}
-              >
-                <StateDot state={status.dot} size={10} />
-                {status.text}
-              </span>
+              <div className="dsh-atlas-dev-member-control">
+                {toggle ?? (
+                  <span className="dsh-atlas-dev-member-status" data-status={member.status} title={status.title}>
+                    <StateDot state={status.dot} size={10} />
+                    {status.text}
+                  </span>
+                )}
+              </div>
             </div>
           </li>
         )
@@ -355,6 +365,7 @@ function OperationIssues({
 function CollectionRow({
   collection,
   display,
+  switches,
   expanded,
   controlsDisabled,
   pendingTarget,
@@ -368,6 +379,7 @@ function CollectionRow({
 }: {
   readonly collection: CollectionView
   readonly display: DisplayResolver
+  readonly switches: PluginSwitches
   readonly expanded: boolean
   readonly controlsDisabled: boolean
   readonly pendingTarget?: CollectionCommand
@@ -473,7 +485,7 @@ function CollectionRow({
       )}
       {expanded && (
         <div id={bodyId} className="dsh-atlas-dev-members-body" data-atlas-dev-collection-members={collection.id}>
-          <CollectionMembers collection={collection} display={display} t={t} />
+          <CollectionMembers collection={collection} display={display} switches={switches} t={t} />
         </div>
       )}
     </li>
@@ -504,7 +516,7 @@ interface MemberRemoval {
   readonly scrollTop: number
 }
 
-/** Only the adjacent disclosure button expands a package. The rest of the row toggles membership. */
+/** Keep membership, live enablement and disclosure on separate buttons. */
 function PickerChoice({
   shown, pressed, disabled, hint, context, badge, onClick,
 }: {
@@ -549,8 +561,12 @@ function CollectionEditor({
   catalog,
   display,
   bundleTitle,
+  switches,
+  inventoryRetry,
   disabled,
   canOperate,
+  saving,
+  setSaving,
   t,
   onClose,
   onSaved,
@@ -559,8 +575,12 @@ function CollectionEditor({
   readonly catalog: readonly CollectionCatalogBundle[]
   readonly display: DisplayResolver
   readonly bundleTitle: (packageName: string) => string
+  readonly switches: PluginSwitches
+  readonly inventoryRetry: ReactNode
   readonly disabled: boolean
   readonly canOperate: boolean
+  readonly saving: boolean
+  readonly setSaving: (saving: boolean) => void
   readonly t: TranslateFn
   readonly onClose: () => void
   readonly onSaved: (snapshot: CollectionsSnapshot) => void
@@ -587,9 +607,9 @@ function CollectionEditor({
   ))
   const [foldedMatches, setFoldedMatches] = useState<ReadonlySet<string>>(() => new Set())
   const [error, setError] = useState<DevLabelKey>()
-  const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const locked = disabled || saving || !canOperate
+  const locked = saving || !canOperate
+  const writeDisabled = disabled || locked
   const selectedOnly = filter !== undefined
   const searchLabel = t(selectedOnly ? 'collectionSearchSelected' : 'collectionSearch')
   const countLabel = t('collectionSelectedCount', { count: selected.size })
@@ -722,7 +742,7 @@ function CollectionEditor({
   }
 
   async function save(): Promise<void> {
-    if (locked) return
+    if (writeDisabled) return
     if (name.trim() === '') {
       setError('collectionNameRequired')
       return
@@ -759,7 +779,7 @@ function CollectionEditor({
   }
 
   async function remove(): Promise<void> {
-    if (editing === undefined || locked) return
+    if (editing === undefined || writeDisabled) return
     setSaving(true)
     setError(undefined)
     try {
@@ -783,7 +803,7 @@ function CollectionEditor({
           variant="outline"
           className="dsh-atlas-dev-danger dsh-atlas-dev-editor-delete"
           data-atlas-dev-collection-delete=""
-          disabled={locked}
+          disabled={writeDisabled}
           onClick={() => { setConfirmDelete(true) }}
         >
           {t('collectionDelete')}
@@ -795,7 +815,7 @@ function CollectionEditor({
       <Button
         variant="primary"
         data-atlas-dev-collection-save=""
-        disabled={locked}
+        disabled={writeDisabled}
         aria-busy={saving || undefined}
         onClick={() => { void save() }}
       >
@@ -906,6 +926,7 @@ function CollectionEditor({
               </div>
             </div>
           </div>
+          {inventoryRetry}
           <div className="dsh-atlas-dev-editor-list" id={listId} ref={listRef}>
             {packages.length === 0 && stale.length === 0 && (
               <p className="dsh-atlas-dev-editor-empty">
@@ -917,6 +938,7 @@ function CollectionEditor({
                 {packages.map((entry) => {
                   const { bundle, shown, rows, expandable, chosenRowCount, whole } = entry
                   const { packageName } = bundle
+                  const toggle = switches.bundle(shown.bundle, shown.title)
                   const badge = whole && expandable ? t('collectionWholeBundle')
                     : chosenRowCount > 0 ? `${chosenRowCount}/${entry.rowCount}` : undefined
                   const showArrow = expandable && !(selectedOnly && whole)
@@ -934,10 +956,11 @@ function CollectionEditor({
                           shown={shown}
                           pressed={chosenRowCount > 0 ? 'mixed' : whole}
                           disabled={locked || (selectedOnly && !whole)}
-                          context={bundle.enabled ? undefined : t('collectionBundleDisabled')}
+                          context={!bundle.enabled && toggle == null ? t('collectionBundleDisabled') : undefined}
                           badge={badge}
                           onClick={() => { toggleMember({ kind: 'bundle', packageName }) }}
                         />
+                        {toggle}
                         {showArrow && (
                           <button
                             type="button"
@@ -965,6 +988,7 @@ function CollectionEditor({
                                 hint={whole ? t('collectionRowInBundle') : undefined}
                                 onClick={() => { toggleMember({ kind: 'row', packageName, rowId: row.id }) }}
                               />
+                              {switches.row(row.bundle, row.id, row.title)}
                             </li>
                           ))}
                         </ul>
@@ -1023,7 +1047,7 @@ function CollectionEditor({
                 variant="primary"
                 className="dsh-atlas-dev-danger-fill"
                 data-atlas-dev-collection-delete-confirm=""
-                disabled={locked}
+                disabled={writeDisabled}
                 onClick={() => { void remove() }}
               >
                 {t('collectionDelete')}
@@ -1040,6 +1064,8 @@ export function PluginsCollections({
   t,
   resolveText,
   bundleMeta,
+  switches,
+  inventoryRetry,
   canOperate,
   disabled,
   refreshToken,
@@ -1053,6 +1079,7 @@ export function PluginsCollections({
   const [requesting, setRequesting] = useState<PendingToggle>()
   const [actionError, setActionError] = useState<{ readonly collectionId: string; readonly label: DevLabelKey }>()
   const [editor, setEditor] = useState<EditorRequest>()
+  const [saving, setSaving] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedOperationId, setDismissedOperationId] = useState<string>()
   // Operations this panel watched run; an earlier finished operation from another visit stays quiet.
@@ -1073,15 +1100,16 @@ export function PluginsCollections({
 
   useEffect(() => {
     const controller = new AbortController()
+    setLoading(true)
     void refreshSnapshot(controller.signal)
     return () => { controller.abort() }
   }, [refreshToken, refreshSnapshot])
 
   const operation = snapshot?.operation
   const operationRunning = operation?.state === 'running'
-  const busy = requesting !== undefined || operationRunning
+  const busy = loading || saving || requesting !== undefined || operationRunning
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onBusyChange(busy)
   }, [busy, onBusyChange])
 
@@ -1145,13 +1173,14 @@ export function PluginsCollections({
     const info = bundleMeta.get(target.packageName)
     const bundleIcon = typeof info?.meta?.icon === 'string' && info.meta.icon !== '' ? info.meta.icon : undefined
     if (target.kind === 'bundle') {
-      return { title: bundleTitle(target.packageName), id: target.packageName, icon: bundleIcon }
+      return { title: bundleTitle(target.packageName), id: target.packageName, icon: bundleIcon, bundle: info }
     }
     const row = info?.rows?.find(candidate => candidate.rowId === target.rowId)
     const rowIcon = typeof row?.meta?.icon === 'string' && row.meta.icon !== '' ? row.meta.icon : undefined
     const icon = rowIcon ?? bundleIcon
     return {
       title: (row?.meta?.title && resolveText(row.meta.title)) || row?.moduleName || target.rowId,
+      bundle: info,
       id: target.rowId,
       parent: bundleTitle(target.packageName),
       ...(icon !== undefined ? { icon } : {}),
@@ -1216,6 +1245,7 @@ export function PluginsCollections({
         )}
       </div>
 
+      {!editor && inventoryRetry}
       {snapshot === undefined && loading && (
         <p className="dsh-atlas-dev-status" role="status">{t('collectionLoading')}</p>
       )}
@@ -1258,6 +1288,7 @@ export function PluginsCollections({
                   key={collection.id}
                   collection={collection}
                   display={display}
+                  switches={switches}
                   expanded={expanded.has(collection.id)}
                   controlsDisabled={controlsDisabled}
                   t={t}
@@ -1281,8 +1312,12 @@ export function PluginsCollections({
           catalog={snapshot.catalog}
           display={display}
           bundleTitle={bundleTitle}
-          disabled={disabled}
+          switches={switches}
+          inventoryRetry={inventoryRetry}
+          disabled={disabled || busy}
           canOperate={canOperate}
+          saving={saving}
+          setSaving={setSaving}
           t={t}
           onClose={() => { setEditor(undefined) }}
           onSaved={(next) => {

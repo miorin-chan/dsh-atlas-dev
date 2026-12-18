@@ -20,10 +20,17 @@ or the **Atlas Modular Improvement Plan** detail page.
 Save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
 and use **npm / Local** in this panel or at the top of any manageable plugin detail page.
 For local aggregate bundles, use the member list or the top of a sub-plugin detail page
-to switch individual sub-plugins between local checkouts and bundled npm dependencies
-via managed overlays under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
+to switch individual sub-plugins between local checkouts and bundled npm dependencies via managed overlays
+under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
+
+Use the switch beside a bundle or plugin in the installed list or an expanded collection to turn it on or off.
+Enable the bundle first to switch one of its plugins.
+These switches work with both npm and local sources.
+
 In **Plugin collections → New collection**, search by name or ID.
-Select a row to add or remove a bundle, or use the arrow to choose individual plugins.
+Click a name to add or remove a member. Use the arrow to see individual plugins.
+The switches in the editor change plugin state immediately and leave your selection intact.
+Canceling the edit discards the draft and keeps those switch changes.
 Selected rows have a checkmark and a highlighted background.
 The total includes all selections across searches.
 A whole bundle counts as one item.
@@ -32,7 +39,9 @@ Use **Undo** below the search box to restore the last member you removed.
 Click **N selected** again to restore your search, expanded bundles and scroll position.
 Use the three-state switch to turn a saved collection on or off.
 When it is partially on, drag toward either end. Turning on a row selects its bundle first.
-Collections are stored in the current profile's DSH Host storage; editing or deleting one does not change plugin state.
+Collections are stored in the current profile's DSH Host storage.
+Saving or deleting one leaves plugin state unchanged.
+
 It also observes host slot crashes, silent slot retirements, client module load or activation failures,
 and single-plugin attributed long animation frames: completely invisible while healthy,
 showing a bottom-right amber alert pill on hard faults and listing the affected slot
@@ -49,8 +58,8 @@ The screenshots show the Chinese UI.
 
 [Main view in dark mode](docs/assets/screenshots/main-dark.png)
 
-[Choosing collection members](docs/assets/screenshots/collection-light.png) ·
-[Selected members only](docs/assets/screenshots/collection-selected-light.png) ·
-[Mobile in dark mode](docs/assets/screenshots/collection-mobile-dark.png)
+[Selecting and switching collection members](docs/assets/screenshots/collection-switches.png)
+· [Selected members only](docs/assets/screenshots/collection-switches-selected.png) ·
+[Mobile in dark mode](docs/assets/screenshots/collection-switches-mobile-dark.png)
 
 [Development and verification](docs/README.md)

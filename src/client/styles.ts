@@ -405,6 +405,13 @@ const PANEL_BASE_CSS = `
   align-items: center;
   gap: 12px;
 }
+.dsh-atlas-dev-panel :is(.dsh-atlas-dev-control, .dsh-atlas-dev-member-control) {
+  min-width: 0;
+  max-width: 60cqi;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 12px;
+}
 .dsh-atlas-dev-icon {
   box-sizing: border-box;
   display: grid;
@@ -462,6 +469,10 @@ const PANEL_BASE_CSS = `
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.dsh-atlas-dev-expand-toggle > .dsh-atlas-dev-count {
+  flex: none;
+  white-space: nowrap;
 }
 .dsh-atlas-dev-chevron {
   flex-shrink: 0;
@@ -538,10 +549,11 @@ const PANEL_RESPONSIVE_CSS = `
     grid-template-columns: 36px minmax(0, 1fr);
     row-gap: 8px;
   }
-  .dsh-atlas-dev-control {
+  .dsh-atlas-dev-panel :is(.dsh-atlas-dev-control, .dsh-atlas-dev-member-control) {
     grid-column: 2 / -1;
     justify-self: start;
-    flex-wrap: wrap;
+    justify-content: flex-start;
+    max-width: 100%;
   }
 }
 @media (pointer: coarse) {
@@ -855,6 +867,12 @@ const COLLECTION_EDITOR_CSS = `
   min-height: 0;
   overflow: auto;
 }
+.dsh-atlas-dev-collections-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .dsh-atlas-dev-editor-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -956,6 +974,7 @@ const COLLECTION_EDITOR_CSS = `
 }
 /* Hold the search field and actions still as results expand, collapse or disappear. */
 .dsh-atlas-dev-editor-list {
+  container-type: inline-size;
   box-sizing: border-box;
   height: clamp(164px, 100dvh - 404px, 480px);
   overflow: auto;
@@ -988,10 +1007,15 @@ const COLLECTION_EDITOR_CSS = `
   padding: 6px 10px 3px 30px;
 }
 .dsh-atlas-dev-picker-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 44px;
   align-items: center;
   border-radius: 8px;
   transition: background-color 120ms ease;
+}
+.dsh-atlas-dev-picker-row > :is(.dsh-plugin-switches, .dsh-plugin-phase) {
+  grid-column: 2;
+  margin-inline: 4px 8px;
 }
 .dsh-atlas-dev-picker-row:has(> [aria-pressed='true']) {
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 11%, transparent);
@@ -1000,7 +1024,6 @@ const COLLECTION_EDITOR_CSS = `
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 5%, transparent);
 }
 .dsh-atlas-dev-picker-choice {
-  flex: 1;
   display: grid;
   grid-template-columns: 18px auto minmax(0, 1fr);
   align-items: center;
@@ -1065,7 +1088,7 @@ const COLLECTION_EDITOR_CSS = `
   color: var(--dsw-alias-label-secondary);
 }
 .dsh-atlas-dev-picker-expand {
-  flex: none;
+  grid-column: 3;
   display: inline-grid;
   place-items: center;
   width: 44px;
@@ -1115,6 +1138,22 @@ const COLLECTION_EDITOR_CSS = `
   .dsh-atlas-dev-picker-expand:hover {
     color: var(--dsw-alias-label-primary);
     background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+@container (max-width: 440px) {
+  .dsh-atlas-dev-picker-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dsh-atlas-dev-picker-expand {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dsh-atlas-dev-picker-row > :is(.dsh-plugin-switches, .dsh-plugin-phase) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+    margin: 0 4px 10px 62px;
+    max-width: calc(100% - 66px);
   }
 }
 @media (max-width: 540px) {
