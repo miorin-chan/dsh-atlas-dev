@@ -21,7 +21,10 @@ In **Plugin collections → New collection**, search by name or ID.
 Select a row to add or remove a bundle, or use the arrow to choose individual plugins.
 Selected rows have a checkmark and a highlighted background.
 The total includes all selections across searches.
-A whole bundle counts as one item. Use the three-state switch to turn a saved collection on or off.
+A whole bundle counts as one item.
+Click **N selected** to review, search or remove selected members grouped by bundle.
+Click it again to restore your search, expanded bundles and scroll position.
+Use the three-state switch to turn a saved collection on or off.
 When it is partially on, drag toward either end. Turning on a row selects its bundle first.
 Collections are stored in the current profile's DSH Host storage; editing or deleting one does not change plugin state.
 It also observes host slot crashes, silent slot retirements, client module load or activation failures,
@@ -41,6 +44,7 @@ The screenshots show the Chinese UI.
 [Main view in dark mode](docs/assets/screenshots/main-dark.png)
 
 [Choosing collection members](docs/assets/screenshots/collection-light.png) ·
+[Selected members only](docs/assets/screenshots/collection-selected-light.png) ·
 [Mobile in dark mode](docs/assets/screenshots/collection-mobile-dark.png)
 
 [Development and verification](docs/README.md)

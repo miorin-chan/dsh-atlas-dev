@@ -44,6 +44,7 @@ const testPrimitivesStub = {
   IconChevronsUpDownOutlineMedium: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevrons-up-down', ...props }),
   IconCloseOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'close', ...props }),
   IconEditOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'edit', ...props }),
+  IconEyeOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'eye', ...props }),
   IconPlusOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'plus', ...props }),
   IconRightUpOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'right-up', ...props }),
   IconSearchOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'search', ...props }),
@@ -1536,6 +1537,7 @@ interface MountedCollections {
 async function mountCollectionsPanel(
   bundleMeta: readonly Record<string, unknown>[],
   answer: (body: Record<string, unknown>) => unknown,
+  options?: Parameters<typeof create>[1],
 ): Promise<MountedCollections> {
   const effects: Array<() => void> = []
   const requests: Array<Record<string, unknown>> = []
@@ -1587,7 +1589,7 @@ async function mountCollectionsPanel(
     })
     const Panel = slots.get('plugins.bundle.config')!
     await act(async () => {
-      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
+      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }), options)
       await new Promise(resolve => setTimeout(resolve, 10))
     })
   } catch (error) {
@@ -2039,6 +2041,101 @@ test('edits a collection with whole-row choices, search, prerequisites and a con
   }
 })
 
+test('reviewing selected members keeps their hierarchy and restores the catalog search, folds and scroll', async () => {
+  const focusEvents: string[] = []
+  const currentRow = {}
+  const nextRow = {
+    focus() { focusEvents.push('focus') },
+    matches(selector: string) { return selector === ':focus-visible' },
+    scrollIntoView({ block }: { block: string }) { focusEvents.push(block) },
+  }
+  const list = {
+    scrollTop: 0,
+    scrollTo({ top }: { top: number }) { this.scrollTop = top },
+    ownerDocument: { activeElement: null as object | null },
+    contains: (element: unknown) => element === currentRow,
+    querySelectorAll: () => [currentRow, nextRow],
+  }
+  const catalog = ['alpha', 'beta', 'unused'].map(packageName => ({
+    packageName, enabled: true,
+    rows: ['first', 'other'].map(rowId => ({ rowId, moduleName: `@${packageName}/${rowId}` })),
+  }))
+  const { view, requests, close } = await mountCollectionsPanel([], () => ({ available: true, collections: [], catalog }), {
+    createNodeMock: node => node.props.className === 'dsh-atlas-dev-editor-list' ? list : null,
+  })
+  try {
+    const click = async (button: ReactTestInstance) => {
+      assert.ok(!button.props.disabled)
+      await act(async () => { button.props.onClick() })
+    }
+    const filter = () => view.root.find(node => node.type === 'button' && node.props['data-atlas-dev-collection-filter'] === '')
+    const input = () => view.root.find(node => node.type === 'input' && node.props.type === 'search')
+    const search = async (value: string) => {
+      await act(async () => { input().props.onChange({ currentTarget: { value } }) })
+    }
+    const arrow = (pkg: string) => view.root.findByProps({ 'data-atlas-dev-collection-rows': pkg })
+    const bundle = (pkg: string) => view.root.findByProps({ 'data-atlas-dev-collection-package': pkg }).findAllByType('button')[0]!
+    const child = (id: string) => view.root.findByProps({ 'data-atlas-dev-collection-row': id }).findByType('button')
+    const listed = (kind: 'package' | 'row') => {
+      const key = `data-atlas-dev-collection-${kind}`
+      return view.root.findAll(node => node.type === 'li' && node.props[key] !== undefined).map(node => node.props[key])
+    }
+    await click(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }))
+    assert.equal(filter().props['aria-pressed'], false)
+    assert.equal(filter().props['aria-controls'], view.root.findByProps({ className: 'dsh-atlas-dev-editor-list' }).props.id)
+    await click(arrow('alpha'))
+    await click(child('alpha#first'))
+    await click(bundle('beta'))
+    await search('Other')
+    await click(arrow('alpha'))
+    list.scrollTop = 281
+    await click(filter())
+    assert.equal(filter().props['aria-pressed'], true)
+    assert.equal(input().props.value, '')
+    assert.equal(list.scrollTop, 0)
+    assert.deepEqual(listed('package'), ['alpha', 'beta'])
+    assert.deepEqual(listed('row'), ['alpha#first'])
+    assert.equal(bundle('alpha').props.disabled, true, 'grouping header cannot replace chosen rows with a bundle')
+    assert.match(textContent(bundle('alpha')), /1\/2/)
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-rows': 'beta' }).length, 0)
+    assert.match(textContent(bundle('beta')), /collectionWholeBundle/)
+    await click(arrow('alpha'))
+    assert.deepEqual(listed('row'), [])
+    await search('other')
+    assert.deepEqual(listed('package'), [])
+    assert.match(textContent(view.root), /collectionNoMatches/)
+    await search('FIRST')
+    assert.deepEqual(listed('row'), ['alpha#first'])
+    await search('')
+    list.ownerDocument.activeElement = currentRow
+    await click(child('alpha#first'))
+    assert.deepEqual(focusEvents, ['focus', 'nearest'], 'reveal the next keyboard target even across collapsed groups')
+    list.ownerDocument.activeElement = null
+    assert.deepEqual(listed('package'), ['beta'])
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-selected': 1 }))
+    await click(filter())
+    assert.equal(list.scrollTop, 281)
+    assert.equal(input().props.value, 'Other')
+    assert.equal(arrow('alpha').props['aria-expanded'], false)
+    assert.deepEqual(listed('row'), ['beta#other', 'unused#other'])
+    await search('')
+    assert.equal(child('alpha#first').props['aria-pressed'], false)
+    list.scrollTop = 84
+    await click(filter())
+    assert.equal(input().props.value, '')
+    assert.deepEqual(listed('package'), ['beta'])
+    await click(bundle('beta'))
+    assert.match(textContent(view.root), /collectionNoSelection/)
+    assert.equal(filter().props['aria-pressed'], true)
+    await click(filter())
+    assert.equal(list.scrollTop, 84)
+    assert.deepEqual(listed('row'), ['alpha#first', 'alpha#other'])
+    assert.equal(requests.some(request => ['save', 'toggle', 'delete'].includes(String(request.action))), false)
+  } finally {
+    close()
+  }
+})
+
 test('one child with the same title as its bundle remains identifiable and selectable by ID', async () => {
   const pkg = '@scope/project'
   const root = '@scope/standalone'
@@ -2099,6 +2196,14 @@ test('editing a saved collection uses the same IDs and allows removing an unavai
     const outline = view.root.findByProps({ 'data-atlas-dev-collection-members': id })
     assert.match(textContent(outline), /gone@scope\/old/)
     await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-edit': id }).props.onClick() })
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-filter': '' }).props.onClick() })
+    assert.doesNotMatch(textContent(view.root), /collectionNoMatches/)
+    const search = async (value: string) => {
+      await act(async () => { view.root.findByProps({ type: 'search' }).props.onChange({ currentTarget: { value } }) })
+    }
+    await search('unknown')
+    assert.match(textContent(view.root), /collectionNoMatches/)
+    await search('GONE')
     const stale = view.root.findByProps({ 'data-atlas-dev-collection-stale': 'row:@scope/old#gone' }).findByType('button')
     assert.equal(stale.props['aria-pressed'], true)
     assert.equal(textContent(stale), 'gone@scope/old')
@@ -2106,6 +2211,7 @@ test('editing a saved collection uses the same IDs and allows removing an unavai
     await act(async () => { stale.props.onClick() })
     assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-stale-list': '' }).length, 0)
     assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-selected': 0 }).length, 1)
+    assert.match(textContent(view.root), /collectionNoSelection/)
     await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-cancel': '' }).props.onClick() })
     assert.match(textContent(outline), /gone/)
     assert.equal(requests.some(request => ['save', 'delete', 'toggle'].includes(String(request.action))), false)
