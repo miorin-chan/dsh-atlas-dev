@@ -22,11 +22,13 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import {
   assertCollectionMembers,
+  COLLECTION_MEMBER_LIMIT,
   normalizeCollectionName,
   targetKey,
   type CollectionBlockReason,
@@ -41,6 +43,7 @@ import {
   type CollectionTarget,
   type CollectionView,
 } from '../lib/collection-types.js'
+import { HIDDEN_BUNDLES, preserveHiddenMembers } from '../lib/collection-visibility.js'
 import { CollectionSwitch } from './collection-switch.js'
 import {
   deleteCollection,
@@ -128,6 +131,7 @@ function outcomeLabel(result: CollectionOperationResult, t: TranslateFn): string
 function blockReasonLabel(reason: CollectionBlockReason, t: TranslateFn): string {
   switch (reason) {
     case 'self': return t('collectionReasonSelf')
+    case 'hidden': return t('collectionReasonHidden')
     case 'unavailable': return t('collectionReasonUnavailable')
     case 'management-required':
     case 'unaddressable':
@@ -168,7 +172,7 @@ function memberStatus(member: CollectionMemberView, t: TranslateFn): { readonly 
     case 'blocked':
       return member.reason === 'self'
         ? { dot: 'warning', text: t('collectionMemberSelf'), title: t('collectionReasonSelf') }
-        : { dot: 'warning', text: t('collectionMemberReadOnly'), title: t('collectionReasonReadOnly') }
+        : { dot: 'warning', text: t('collectionMemberReadOnly'), title: blockReasonLabel(member.reason ?? 'unaddressable', t) }
   }
 }
 
@@ -394,6 +398,7 @@ function CollectionRow({
   const bodyId = useId()
   const stateId = useId()
   const total = collection.onCount + collection.offCount
+  const hiddenCount = collection.members.filter(member => member.reason === 'hidden').length
   const notes: string[] = []
   if (running !== undefined) {
     const done = running.results.filter(result => result.outcome !== 'pending').length
@@ -405,7 +410,8 @@ function CollectionRow({
     notes.push(t('collectionStateEmpty'))
   }
   if (collection.unavailableCount > 0) notes.push(t('collectionStatusUnavailable', { count: collection.unavailableCount }))
-  if (collection.blockedCount > 0) notes.push(t('collectionStatusBlocked', { count: collection.blockedCount }))
+  if (collection.blockedCount > hiddenCount) notes.push(t('collectionStatusBlocked', { count: collection.blockedCount - hiddenCount }))
+  if (hiddenCount > 0) notes.push(t('collectionHiddenNote', { count: hiddenCount }))
 
   return (
     <li
@@ -595,15 +601,18 @@ function CollectionEditor({
   const scrollAfterUndo = useRef<number | null>(null)
   const catalogScrollTop = useRef(0)
   const editing = request.mode === 'edit' ? request.collection : undefined
+  const savedMembers = editing?.members.map(member => member.target) ?? []
+  const editableMembers = savedMembers.filter(target => !HIDDEN_BUNDLES.has(target.packageName))
+  const hiddenCount = savedMembers.length - editableMembers.length
   const [name, setName] = useState(editing?.name ?? '')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<SelectionFilter>()
   const [removal, setRemoval] = useState<MemberRemoval>()
   const [selected, setSelected] = useState<ReadonlyMap<string, CollectionTarget>>(
-    () => new Map((editing?.members ?? []).map(member => [targetKey(member.target), member.target])),
+    () => new Map(editableMembers.map(target => [targetKey(target), target])),
   )
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(
-    (editing?.members ?? []).flatMap(member => member.target.kind === 'row' ? [member.target.packageName] : []),
+    editableMembers.flatMap(target => target.kind === 'row' ? [target.packageName] : []),
   ))
   const [foldedMatches, setFoldedMatches] = useState<ReadonlySet<string>>(() => new Set())
   const [error, setError] = useState<DevLabelKey>()
@@ -611,6 +620,7 @@ function CollectionEditor({
   const locked = saving || !canOperate
   const writeDisabled = disabled || locked
   const selectedOnly = filter !== undefined
+  const excess = selected.size + hiddenCount - COLLECTION_MEMBER_LIMIT
   const searchLabel = t(selectedOnly ? 'collectionSearchSelected' : 'collectionSearch')
   const countLabel = t('collectionSelectedCount', { count: selected.size })
   const removed = removal && display(removal.target)
@@ -642,7 +652,7 @@ function CollectionEditor({
     }
   }, [removal])
 
-  const selectable = catalog.filter(bundle => bundle.blocked === undefined)
+  const selectable = catalog.filter(bundle => bundle.blocked === undefined && !HIDDEN_BUNDLES.has(bundle.packageName))
   const availableKeys = new Set(selectable.flatMap(bundle => [
     targetKey({ kind: 'bundle', packageName: bundle.packageName }),
     ...bundle.rows
@@ -742,16 +752,16 @@ function CollectionEditor({
   }
 
   async function save(): Promise<void> {
-    if (writeDisabled) return
+    if (writeDisabled || excess > 0) return
     if (name.trim() === '') {
       setError('collectionNameRequired')
       return
     }
-    if (selected.size === 0) {
+    const members = preserveHiddenMembers([...selected.values()], savedMembers)
+    if (members.length === 0) {
       setError('collectionMembersRequired')
       return
     }
-    const members = [...selected.values()]
     let normalized: string
     try {
       normalized = normalizeCollectionName(name)
@@ -815,7 +825,7 @@ function CollectionEditor({
       <Button
         variant="primary"
         data-atlas-dev-collection-save=""
-        disabled={writeDisabled}
+        disabled={writeDisabled || excess > 0}
         aria-busy={saving || undefined}
         onClick={() => { void save() }}
       >
@@ -872,6 +882,7 @@ function CollectionEditor({
                   aria-label={`${countLabel} · ${t('collectionShowSelected')}`}
                   aria-pressed={selectedOnly}
                   aria-controls={listId}
+                  aria-describedby={hiddenCount ? `${listId}-hidden` : undefined}
                   disabled={locked}
                   icon={selectedOnly
                     ? <IconCheckOutlineMedium size={15} aria-hidden />
@@ -882,6 +893,9 @@ function CollectionEditor({
                 </Button>
               </Tooltip>
             </div>
+            {hiddenCount > 0 && (
+              <p className="dsh-atlas-dev-editor-hint" id={`${listId}-hidden`}>{t('collectionHiddenNote', { count: hiddenCount })}</p>
+            )}
             <Input
               type="search"
               className="dsh-atlas-dev-editor-input"
@@ -930,7 +944,9 @@ function CollectionEditor({
           <div className="dsh-atlas-dev-editor-list" id={listId} ref={listRef}>
             {packages.length === 0 && stale.length === 0 && (
               <p className="dsh-atlas-dev-editor-empty">
-                {t(selectedOnly && selected.size === 0 ? 'collectionNoSelection' : 'collectionNoMatches')}
+                {t(selectedOnly && selected.size === 0
+                  ? hiddenCount ? 'collectionNoEditableSelection' : 'collectionNoSelection'
+                  : 'collectionNoMatches')}
               </p>
             )}
             {packages.length > 0 && (
@@ -1026,7 +1042,11 @@ function CollectionEditor({
               {t('collectionPrerequisiteNote', { names: prerequisites.map(bundleTitle).join(', ') })}
             </p>
           )}
-          {error !== undefined && (
+          {excess > 0 ? (
+            <p className="dsh-atlas-dev-editor-error" role="alert">
+              {t('collectionOverLimit', { limit: COLLECTION_MEMBER_LIMIT, count: excess })}
+            </p>
+          ) : error !== undefined && (
             <p className="dsh-atlas-dev-editor-error" role="alert">{t(error)}</p>
           )}
         </div>
@@ -1105,7 +1125,12 @@ export function PluginsCollections({
     return () => { controller.abort() }
   }, [refreshToken, refreshSnapshot])
 
-  const operation = snapshot?.operation
+  // Keep the Host's audit results intact. The row already explains hidden members, so progress and
+  // alerts only cover the targets the user asked to switch.
+  const operation = useMemo(() => {
+    const current = snapshot?.operation
+    return current && { ...current, results: current.results.filter(result => result.reason !== 'hidden') }
+  }, [snapshot?.operation])
   const operationRunning = operation?.state === 'running'
   const busy = loading || saving || requesting !== undefined || operationRunning
 

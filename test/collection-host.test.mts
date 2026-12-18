@@ -145,6 +145,21 @@ test('host route opens profile storage, serves snapshots and mutations, and clos
     .collections.valueSchema
   assert.equal(valueSchema.safeParse({ id: 'bad' }).success, false)
 
+  const hidden = { kind: 'row', packageName: '@deepseek-ai/dsh-desktop-host', rowId: 'remote-config' }
+  const legacy = { id: '00000000-0000-4000-8000-000000000001', name: 'Legacy', revision: 1, createdAt: 1, members: [hidden] }
+  assert.equal(valueSchema.safeParse(legacy).success, true)
+  const rejected = await post({ action: 'save', name: 'New', members: [hidden] })
+  assert.equal(rejected.status, 400)
+  assert.equal(rejected.json.error, 'invalid-request')
+  assert.equal(records.size, 0)
+  records.set(legacy.id, legacy)
+  const renamed = await post({ action: 'save', id: legacy.id, expectedRevision: 1, name: 'Renamed', members: [hidden] })
+  assert.equal(renamed.status, 200)
+  assert.deepEqual(renamed.json.value.collections[0].members, [{ target: hidden, status: 'blocked', reason: 'hidden' }])
+  assert.deepEqual(records.get(legacy.id), { ...legacy, name: 'Renamed', revision: 2 })
+  assert.deepEqual(calls, [])
+  records.delete(legacy.id)
+
   const saved = await post({
     action: 'save',
     name: 'Demo',

@@ -13,6 +13,7 @@ export type CollectionTarget =
 
 export type CollectionBlockReason =
   | 'self'
+  | 'hidden'
   | 'unavailable'
   | 'management-required'
   | 'unaddressable'

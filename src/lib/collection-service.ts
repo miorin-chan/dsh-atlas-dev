@@ -24,6 +24,7 @@ import {
   type PluginCollection,
   type SaveCollectionInput,
 } from './collection-types.js'
+import { HIDDEN_BUNDLES, preserveHiddenMembers } from './collection-visibility.js'
 import { PACKAGE } from './local-dev-types.js'
 import type { OperationGate } from './operation-gate.js'
 
@@ -89,6 +90,9 @@ function resolveTarget(target: CollectionTarget, world: PluginWorld): ResolvedTa
   if (target.packageName === PACKAGE) {
     return { status: 'blocked', reason: 'self' }
   }
+  if (HIDDEN_BUNDLES.has(target.packageName)) {
+    return { status: 'blocked', reason: 'hidden' }
+  }
   const bundle = world.bundleByName.get(target.packageName)
   if (bundle === undefined || bundle.availability === 'missing') {
     return { status: 'unavailable' }
@@ -126,7 +130,7 @@ function resolveTarget(target: CollectionTarget, world: PluginWorld): ResolvedTa
 function buildCatalog(world: PluginWorld): CollectionCatalogBundle[] {
   const catalog: CollectionCatalogBundle[] = []
   for (const bundle of world.bundles) {
-    if (bundle.name === PACKAGE || bundle.availability === 'missing') continue
+    if (bundle.name === PACKAGE || HIDDEN_BUNDLES.has(bundle.name) || bundle.availability === 'missing') continue
     const rows: CollectionCatalogBundle['rows'][number][] = []
     for (const row of bundle.rows) {
       const resolved = resolveTarget({ kind: 'row', packageName: bundle.name, rowId: row.rowId }, world)
@@ -263,10 +267,18 @@ export class CollectionService {
       if (existing === undefined && input.expectedRevision !== undefined) {
         throw new CollectionError('invalid-request', 'A new collection cannot carry an expected revision')
       }
+      // Storage accepts old records, but no caller can add, replace or silently drop a hidden target.
+      const saved = existing?.members ?? []
+      const savedKeys = new Set(saved.map(targetKey))
+      if (input.members.some(target => HIDDEN_BUNDLES.has(target.packageName) && !savedKeys.has(targetKey(target)))) {
+        throw new CollectionError('invalid-request', 'DSH hidden bundles and their rows cannot be added to a collection')
+      }
+      const members = preserveHiddenMembers(input.members, saved)
+      assertCollectionMembers(members)
       const next: PluginCollection = {
         id: existing?.id ?? this.nextId(),
         name,
-        members: input.members,
+        members,
         revision: existing === undefined ? 1 : existing.revision + 1,
         createdAt: existing?.createdAt ?? this.now(),
       }

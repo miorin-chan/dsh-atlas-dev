@@ -29,10 +29,13 @@ These switches work with both npm and local sources.
 
 In **Plugin collections → New collection**, search by name or ID.
 Click a name to add or remove a member. Use the arrow to see individual plugins.
+The editor excludes bundles hidden by DSH and their components.
+Existing collections keep those members read-only and skip them when switching on or off.
 The switches in the editor change plugin state immediately and leave your selection intact.
 Canceling the edit discards the draft and keeps those switch changes.
 Selected rows have a checkmark and a highlighted background.
-The total includes all selections across searches.
+The count includes all editable selections across searches.
+The editor lists the number of hidden members separately.
 A whole bundle counts as one item.
 Click **N selected** to review, search or remove selected members grouped by bundle.
 Use **Undo** below the search box to restore the last member you removed.

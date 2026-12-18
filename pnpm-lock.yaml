@@ -45,6 +45,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-official-bundles':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
       '@deepseek-ai/dsh-plugin-manager':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(26296f15bcffd6cc27541d437c9a75e9)

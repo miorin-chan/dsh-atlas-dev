@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance } from 'react-test-renderer'
-import { COLLECTIONS_ROUTE } from '../lib/collection-types.js'
+import { COLLECTION_MEMBER_LIMIT, COLLECTIONS_ROUTE } from '../lib/collection-types.js'
 import { LOCAL_DEV_ROUTE } from '../lib/local-dev-types.js'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -1826,7 +1826,8 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
         ...(failing.has(packageName) ? { errorCode: 'install-failed' } : {}),
       }))
       const base = { id: `operation-${tick}`, collectionId: id, collectionName: names[id], command, failed: false, startedAt: tick }
-      const done = { ...base, state: 'done', finishedAt: tick, results }
+      const hidden = { target: { kind: 'bundle', packageName: '@deepseek-ai/dsh-base' }, role: 'member', outcome: 'skipped', reason: 'hidden' }
+      const done = { ...base, state: 'done', finishedAt: tick, results: [...results, hidden] }
       const apply = () => {
         for (const packageName of members[id]!) {
           if (!failing.has(packageName)) enabled[packageName] = command === 'on'
@@ -1943,6 +1944,7 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     await key(LEFT, 'End')
     await key(LEFT, 'Home')
     assert.deepEqual(toggles().slice(7), [[PAIR, 'on'], [LEFT, 'on'], [LEFT, 'off']])
+    assert.equal(issueBlocks().length, 0, 'expected hidden skips never trigger an alert')
 
     // A batch that runs in the background reports progress, then lists only what it left undone.
     failing.add('@scope/d')
@@ -2188,6 +2190,116 @@ test('per-target access, missing entries and failed plugin reads never expose st
     await act(async () => { retries()[0].props.onClick() })
     assert.equal(retries().length, 0)
     assert.equal(bundle().props.disabled, false)
+  } finally {
+    close()
+  }
+})
+
+test('new and edit pickers keep DSH internals out of results, selected and stale lists while preserving saved targets', async () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const desktop = '@deepseek-ai/dsh-desktop-host'
+  const row = { rowId: 'remote-config', entryId: 'include:remote-config', moduleName: '@deepseek-ai/dsh-remote-config', meta: { title: '远程配置' } }
+  const hiddenRow = { kind: 'row', packageName: desktop, rowId: row.rowId }
+  const hiddenBundle = { kind: 'bundle', packageName: '@deepseek-ai/dsh-base' }
+  const visible = { kind: 'bundle', packageName: '@scope/visible' }
+  const inventory = [
+    { name: desktop, enabled: true, installed: false, availability: 'installation', rows: [row] },
+    { name: hiddenBundle.packageName, enabled: false, rows: [] },
+    { name: visible.packageName, enabled: true, rows: [] },
+  ]
+  const { view, requests, close } = await mountCollectionsPanel(inventory, () => ({
+    available: true,
+    // Even a catalog that still includes internal bundles must not offer them as choices or switches.
+    catalog: inventory.map(({ name, enabled, rows }) => ({ packageName: name, enabled, rows })),
+    collections: [{
+      id, name: 'Legacy', revision: 4, createdAt: 1, onCount: 1, offCount: 0, unavailableCount: 0, blockedCount: 2, state: 'on',
+      members: [
+        { target: hiddenBundle, status: 'blocked', reason: 'hidden' },
+        { target: visible, status: 'on' },
+        { target: hiddenRow, status: 'blocked', reason: 'hidden' },
+      ],
+    }],
+  }), { pluginManager: { listPlugins: async () => ({ ok: true, value: [{ entryId: row.entryId, enabled: true, fiberPhase: 'active' }] }) } })
+  try {
+    const get = (key: string, value: string | number = '') => view.root.findByProps({ [`data-atlas-dev-collection-${key}`]: value })
+    const click = async (button: ReactTestInstance) => { await act(async () => { button.props.onClick() }) }
+    const dialog = () => view.root.findByProps({ role: 'dialog' })
+    const type = async (type: string, value: string) => {
+      await act(async () => { dialog().find(node => node.type === 'input' && node.props.type === type).props.onChange({ currentTarget: { value } }) })
+    }
+    const checkHidden = () => {
+      assert.doesNotMatch(textContent(dialog()), /dsh-desktop-host|dsh-base|远程配置|remote-config|collectionUnavailableMembers|collectionPrerequisiteNote/)
+      assert.equal(dialog().findAllByProps({ 'data-atlas-dev-collection-package': desktop }).length, 0)
+    }
+    await click(get('new'))
+    checkHidden()
+    assert.ok(get('package', visible.packageName))
+    assert.doesNotMatch(textContent(dialog()), /collectionHiddenNote/)
+    await type('search', '远程配置')
+    assert.match(textContent(dialog()), /collectionNoMatches/)
+    assert.equal(dialog().findAllByProps({ role: 'switch' }).length, 0)
+    await click(get('cancel'))
+
+    await click(get('expand', id))
+    for (const key of [`bundle:${hiddenBundle.packageName}`, `row:${desktop}#${row.rowId}`]) {
+      const member = get('member', key)
+      assert.match(textContent(member), /collectionMemberReadOnly/)
+      assert.equal(member.findAllByProps({ role: 'switch' }).length, 0)
+    }
+    await click(get('edit', id))
+    assert.match(textContent(dialog()), /collectionHiddenNote/)
+    assert.equal(textContent(dialog().findByProps({ id: get('filter').props['aria-describedby'] })), 'collectionHiddenNote')
+    assert.ok(get('selected', 1))
+    checkHidden()
+    await click(get('filter'))
+    checkHidden()
+    await type('search', 'remote-config')
+    assert.match(textContent(dialog()), /collectionNoMatches/)
+    await type('search', '')
+    await click(get('package', visible.packageName).findByProps({ className: 'dsh-atlas-dev-picker-choice' }))
+    assert.ok(get('selected', 0))
+    assert.match(textContent(dialog()), /collectionNoEditableSelection/)
+    await type('text', 'Only internal members')
+    await click(get('save'))
+    assert.deepEqual(requests.filter(request => request.action === 'save'), [{
+      path: COLLECTIONS_ROUTE, action: 'save', id, expectedRevision: 4, name: 'Only internal members', members: [hiddenBundle, hiddenRow],
+    }])
+    assert.equal(requests.some(request => request.action === 'toggle'), false)
+  } finally {
+    close()
+  }
+})
+
+test('retained hidden members count toward the limit and the editor explains how to recover', async () => {
+  const id = '22222222-2222-4222-8222-222222222222'
+  const hidden = Array.from({ length: COLLECTION_MEMBER_LIMIT - 1 }, (_, i) => ({
+    target: { kind: 'row', packageName: '@deepseek-ai/dsh-base', rowId: `row-${i}` }, status: 'blocked', reason: 'hidden',
+  }))
+  const { view, requests, close } = await mountCollectionsPanel([], () => ({
+    available: true,
+    catalog: ['one', 'two'].map(packageName => ({ packageName, enabled: true, rows: [] })),
+    collections: [{
+      id, name: 'Full', revision: 1, createdAt: 1, onCount: 1, offCount: 0, unavailableCount: 0, blockedCount: hidden.length, state: 'on',
+      members: [...hidden, { target: { kind: 'bundle', packageName: 'one' }, status: 'on' }],
+    }],
+  }))
+  try {
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-edit': id }).props.onClick() })
+    const save = () => view.root.findByProps({ 'data-atlas-dev-collection-save': '' })
+    const pick = async () => {
+      await act(async () => {
+        view.root.findByProps({ 'data-atlas-dev-collection-package': 'two' }).findByProps({ className: 'dsh-atlas-dev-picker-choice' }).props.onClick()
+      })
+    }
+    assert.equal(save().props.disabled, false)
+    await pick()
+    assert.equal(save().props.disabled, true)
+    assert.equal(textContent(view.root.findByProps({ role: 'alert' })), 'collectionOverLimit')
+    await act(async () => { save().props.onClick() })
+    assert.equal(requests.some(request => request.action === 'save'), false)
+    await pick()
+    assert.equal(view.root.findAllByProps({ role: 'alert' }).length, 0)
+    assert.equal(save().props.disabled, false)
   } finally {
     close()
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { CollectionService } from '../lib/collection-service.js'
 import {
   COLLECTION_MEMBER_LIMIT,
@@ -302,6 +303,81 @@ test('derives collection state from live DSH bundles and rows, including unavail
   const offBundle = snapshot.catalog.find(bundle => bundle.packageName === '@scope/bundle-off')!
   assert.equal(offBundle.enabled, false)
   assert.equal(offBundle.rows[0]?.blocked, undefined)
+})
+
+test('collection choices exclude every DSH hidden bundle and row by owning package, even without read-only flags', async () => {
+  const store = memoryStore()
+  const desktop = '@deepseek-ai/dsh-desktop-host'
+  const row = { rowId: 'remote-config', moduleName: '@deepseek-ai/dsh-remote-config' }
+  const visible = `${desktop}-tools`
+  assert.ok(HIDDEN_BUNDLES.has(desktop))
+  const { service, manager, gate } = controller(store, [
+    ...[...HIDDEN_BUNDLES].map(name => ({ name, enabled: name === desktop, rows: [row] })),
+    { name: visible, enabled: true, rows: [row] },
+  ])
+  const snapshot = await service.snapshot()
+  assert.deepEqual(snapshot.catalog, [{ packageName: visible, enabled: true, rows: [row] }])
+  const ordinary = { kind: 'row', packageName: visible, rowId: row.rowId } as const
+  const saved = await service.saveCollection({ name: 'Public', members: [ordinary] })
+  const { id, revision } = saved.collections[0]!
+  for (const target of [
+    { kind: 'bundle', packageName: desktop },
+    { kind: 'row', packageName: desktop, rowId: row.rowId },
+  ] as const) {
+    for (const input of [{}, { id, expectedRevision: revision }]) {
+      await assert.rejects(service.saveCollection({ ...input, name: 'Bad', members: [ordinary, target] }),
+        (error: unknown) => error instanceof CollectionError && error.code === 'invalid-request' && /hidden/.test(error.message))
+      assert.equal(gate.busy, false)
+    }
+  }
+  assert.equal(store.writes, 1)
+  assert.deepEqual(store.records.get(id)?.members, [ordinary])
+  assert.deepEqual(manager.calls, [])
+})
+
+test('legacy hidden members keep their positions and never become toggle targets or prerequisites', async () => {
+  const store = memoryStore()
+  const whole = { kind: 'bundle', packageName: '@deepseek-ai/dsh-base' } as const
+  const child = { kind: 'row', packageName: '@deepseek-ai/dsh-desktop-host', rowId: 'remote-config' } as const
+  const active = { kind: 'row', packageName: '@deepseek-ai/dsh-web-app', rowId: 'live' } as const
+  const ordinary = { kind: 'bundle', packageName: '@scope/visible' } as const
+  const legacy = collectionWith(FIXED_BUNDLE_ID, [whole, ordinary, child, active])
+  store.records.set(legacy.id, legacy)
+  const { service, manager } = controller(store, [
+    { name: whole.packageName, enabled: true, rows: [] },
+    { name: child.packageName, enabled: false, rows: [{ rowId: child.rowId, moduleName: '@deepseek-ai/dsh-remote-config' }] },
+    { name: active.packageName, enabled: true, rows: [{ rowId: active.rowId, moduleName: 'live' }] },
+    { name: ordinary.packageName, enabled: false, rows: [] },
+  ])
+  const view = (await service.snapshot()).collections[0]!
+  assert.equal(view.state, 'off')
+  assert.equal(view.blockedCount, 3)
+  assert.equal(view.offCount, 1)
+  assert.deepEqual(view.members.filter(item => item.reason === 'hidden').map(item => item.target), [whole, child, active])
+  for (const command of ['on', 'off'] as const) {
+    await service.startToggle(legacy.id, command)
+    const operation = await waitForDone(service)
+    assert.deepEqual(operation.results.map(item => [item.role, item.outcome, item.reason]), [
+      ['member', 'skipped', 'hidden'], ['member', 'applied', undefined],
+      ['member', 'skipped', 'hidden'], ['member', 'skipped', 'hidden'],
+    ])
+  }
+  assert.deepEqual(manager.calls, ['bundle:@scope/visible:true', 'bundle:@scope/visible:false'])
+  assert.equal(store.writes, 0)
+
+  const edit = { id: legacy.id, name: 'Renamed', expectedRevision: legacy.revision }
+  await assert.rejects(service.saveCollection({ ...edit, members: [{ ...child, rowId: 'other' }] }), { code: 'invalid-request' })
+  await assert.rejects(service.saveCollection({ ...edit, members: Array.from({ length: COLLECTION_MEMBER_LIMIT }, (_, i) =>
+    ({ kind: 'bundle', packageName: `@scope/p${i}` } as const)) }), { code: 'invalid-request' })
+  assert.equal(store.writes, 0)
+  await service.saveCollection({ ...edit, members: [ordinary] })
+  assert.deepEqual(store.records.get(legacy.id), { ...legacy, name: edit.name, revision: 2 })
+  const onlyHidden = [whole, child, active]
+  const result = await service.saveCollection({ ...edit, expectedRevision: 2, members: onlyHidden })
+  assert.deepEqual(store.records.get(legacy.id)?.members, onlyHidden)
+  assert.equal(result.collections[0]?.state, 'empty')
+  assert.equal(result.collections[0]?.blockedCount, 3)
+  assert.equal(manager.calls.length, 2)
 })
 
 test('saves, renames and deletes collections with revision checks', async () => {

@@ -9,6 +9,8 @@ The three-state collection switch adapts the track, thumb, colors, focus ring, a
 of `Switch` (`src/client/Switch.tsx`, `Switch.module.css`) and the indeterminate dash of `Checkbox` from that package.
 The collection editor's danger buttons follow `.danger` and `.dangerButton`
 in `@deepseek-ai/dsh-client-ui-plugin-manager@0.3.0-rc.3` (`src/client/PluginManagerPage.module.css`).
+The collection editor and Host use `HIDDEN_BUNDLES`
+from `@deepseek-ai/dsh-official-bundles@0.3.0-rc.4` (`src/plugin-manager.ts`).
 
 MIT License
 
