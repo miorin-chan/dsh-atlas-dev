@@ -1,7 +1,7 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   Button,
-  Checkbox,
+  IconCheckOutlineMedium,
   IconChevronRightOutlineRegular,
   IconCloseOutlineRegular,
   IconEditOutlineRegular,
@@ -63,6 +63,8 @@ interface PluginsCollectionsProps {
 /** Display text and artwork for a collection member, resolved from the installed bundle list. */
 interface TargetDisplay {
   readonly title: string
+  /** The saved package name or patch row ID, independent of the interface language. */
+  readonly id: string
   /** The bundle a row member belongs to; absent for whole-bundle members. */
   readonly parent?: string
   readonly icon?: string
@@ -173,6 +175,10 @@ function Artwork({ src, size, member }: { readonly src?: string; readonly size: 
   return member ? <PluginArtworkSubagent size={size} /> : <PluginArtworkDefault size={size} />
 }
 
+function TargetId({ shown }: { readonly shown: TargetDisplay }) {
+  return shown.title === shown.id ? null : <bdi className="dsh-atlas-dev-target-id" dir="ltr">{shown.id}</bdi>
+}
+
 /**
  * The row's leading frame: one member shows its artwork like a bundle row, several show a 2×2 mosaic
  * of their distinct artwork, so a collection reads as a folder of the plugins it switches.
@@ -247,6 +253,7 @@ function CollectionMembers({
                     {shown.parent ?? t('collectionWholeBundle')}
                   </span>
                 </div>
+                <TargetId shown={shown} />
               </div>
               <span
                 className="dsh-atlas-dev-member-status"
@@ -473,11 +480,53 @@ function CollectionRow({
 
 interface PickerPackage {
   readonly bundle: CollectionCatalogBundle
-  readonly title: string
-  readonly rows: readonly { readonly rowId: string; readonly title: string }[]
+  readonly shown: TargetDisplay
+  readonly rows: readonly { readonly shown: TargetDisplay; readonly chosen: boolean }[]
   /** Every selectable row, independent of the search filter. */
   readonly rowCount: number
+  readonly chosenRowCount: number
+  readonly expandable: boolean
   readonly matchedRows: boolean
+}
+
+/** Only the adjacent disclosure button expands a package. The rest of the row toggles membership. */
+function PickerChoice({
+  shown, pressed, disabled, hint, context, badge, onClick,
+}: {
+  readonly shown: TargetDisplay
+  readonly pressed: boolean | 'mixed'
+  readonly disabled: boolean
+  readonly hint?: string
+  readonly context?: string
+  readonly badge?: string
+  readonly onClick: () => void
+}) {
+  const member = shown.parent !== undefined
+  return (
+    <button
+      type="button"
+      className="dsh-atlas-dev-picker-choice"
+      aria-pressed={pressed}
+      disabled={disabled}
+      title={hint}
+      onClick={onClick}
+    >
+      <span className="dsh-atlas-dev-picker-mark" aria-hidden="true">
+        {pressed === true && <IconCheckOutlineMedium size={18} />}
+      </span>
+      <span className={member ? 'dsh-atlas-dev-member-icon' : 'dsh-atlas-dev-icon'} aria-hidden="true">
+        <Artwork src={shown.icon} size={member ? 18 : 24} member={member} />
+      </span>
+      <span className="dsh-atlas-dev-picker-copy">
+        <span className="dsh-atlas-dev-picker-title">
+          <span>{shown.title}</span>
+          {context && <span className="dsh-atlas-dev-picker-meta">{context}</span>}
+          {badge && <span className="dsh-atlas-dev-count" data-partial="">{badge}</span>}
+        </span>
+        <TargetId shown={shown} />
+      </span>
+    </button>
+  )
 }
 
 function CollectionEditor({
@@ -485,7 +534,6 @@ function CollectionEditor({
   catalog,
   display,
   bundleTitle,
-  rowTitle,
   disabled,
   canOperate,
   t,
@@ -496,7 +544,6 @@ function CollectionEditor({
   readonly catalog: readonly CollectionCatalogBundle[]
   readonly display: DisplayResolver
   readonly bundleTitle: (packageName: string) => string
-  readonly rowTitle: (packageName: string, rowId: string) => string
   readonly disabled: boolean
   readonly canOperate: boolean
   readonly t: TranslateFn
@@ -505,6 +552,7 @@ function CollectionEditor({
 }) {
   const nameId = useId()
   const listId = useId()
+  const listRef = useRef<HTMLDivElement>(null)
   const editing = request.mode === 'edit' ? request.collection : undefined
   const [name, setName] = useState(editing?.name ?? '')
   const [search, setSearch] = useState('')
@@ -514,6 +562,7 @@ function CollectionEditor({
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(
     (editing?.members ?? []).flatMap(member => member.target.kind === 'row' ? [member.target.packageName] : []),
   ))
+  const [foldedMatches, setFoldedMatches] = useState<ReadonlySet<string>>(() => new Set())
   const [error, setError] = useState<DevLabelKey>()
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -537,20 +586,23 @@ function CollectionEditor({
 
   const query = search.trim().toLowerCase()
   const packages: PickerPackage[] = selectable.flatMap((bundle) => {
-    const title = bundleTitle(bundle.packageName)
-    const rows = bundle.rows
-      .filter(row => row.blocked === undefined)
-      .map(row => ({ rowId: row.rowId, moduleName: row.moduleName, title: rowTitle(bundle.packageName, row.rowId) }))
+    const { packageName } = bundle
+    const shown = display({ kind: 'bundle', packageName })
     const packageMatches = query === ''
-      || title.toLowerCase().includes(query)
-      || bundle.packageName.toLowerCase().includes(query)
-    const visibleRows = packageMatches
-      ? rows
-      : rows.filter(row => row.title.toLowerCase().includes(query)
-        || row.moduleName.toLowerCase().includes(query)
-        || row.rowId.toLowerCase().includes(query))
+      || shown.title.toLowerCase().includes(query)
+      || packageName.toLowerCase().includes(query)
+    const rows = bundle.rows.filter(row => row.blocked === undefined).map(({ rowId, moduleName }) => {
+      const target = { kind: 'row', packageName, rowId } as const
+      return { shown: display(target), moduleName, chosen: selected.has(targetKey(target)) }
+    })
+    const visibleRows = packageMatches ? rows : rows.filter(row => row.shown.title.toLowerCase().includes(query)
+      || row.moduleName.toLowerCase().includes(query) || row.shown.id.toLowerCase().includes(query))
     if (!packageMatches && visibleRows.length === 0) return []
-    return [{ bundle, title, rows: visibleRows, rowCount: rows.length, matchedRows: !packageMatches }]
+    const chosenRowCount = rows.filter(row => row.chosen).length
+    // Avoid repeating the root of a standalone plugin. A distinct child or a saved row is always reachable.
+    const singleRoot = bundle.rows.length === 1 && rows[0]?.moduleName === packageName
+    const expandable = rows.length > 0 && (!singleRoot || !packageMatches || chosenRowCount > 0)
+    return [{ bundle, shown, rows: visibleRows, rowCount: rows.length, chosenRowCount, expandable, matchedRows: !packageMatches }]
   })
 
   function update(change: (next: Map<string, CollectionTarget>) => void): void {
@@ -573,20 +625,19 @@ function CollectionEditor({
     })
   }
 
-  function setRow(packageName: string, rowId: string, checked: boolean): void {
+  function toggleRow(packageName: string, rowId: string): void {
     update((next) => {
-      const key = targetKey({ kind: 'row', packageName, rowId })
-      if (checked) {
-        next.delete(targetKey({ kind: 'bundle', packageName }))
-        next.set(key, { kind: 'row', packageName, rowId })
-      } else {
-        next.delete(key)
-      }
+      if (next.has(targetKey({ kind: 'bundle', packageName }))) return
+      const target = { kind: 'row', packageName, rowId } as const
+      const key = targetKey(target)
+      if (next.has(key)) next.delete(key)
+      else next.set(key, target)
     })
   }
 
-  function toggleOpened(packageName: string): void {
-    setOpened((previous) => {
+  function toggleOpened(packageName: string, matchedRows: boolean): void {
+    const updateSet = matchedRows ? setFoldedMatches : setOpened
+    updateSet((previous) => {
       const next = new Set(previous)
       if (next.has(packageName)) next.delete(packageName)
       else next.add(packageName)
@@ -715,11 +766,9 @@ function CollectionEditor({
           <div className="dsh-atlas-dev-editor-field">
             <div className="dsh-atlas-dev-editor-label-row">
               <span className="dsh-atlas-dev-editor-label" id={listId}>{t('collectionMembers')}</span>
-              {selected.size > 0 && (
-                <span className="dsh-atlas-dev-editor-count" data-atlas-dev-collection-selected={selected.size}>
-                  {t('collectionSelectedCount', { count: selected.size })}
-                </span>
-              )}
+              <span role="status" className="dsh-atlas-dev-editor-count" data-atlas-dev-collection-selected={selected.size}>
+                {t('collectionSelectedCount', { count: selected.size })}
+              </span>
             </div>
             <Input
               type="search"
@@ -731,71 +780,68 @@ function CollectionEditor({
               autoComplete="off"
               spellCheck={false}
               disabled={locked}
-              onChange={(event) => { setSearch(event.currentTarget.value) }}
+              onChange={(event) => {
+                setSearch(event.currentTarget.value)
+                setFoldedMatches(new Set())
+                listRef.current?.scrollTo({ top: 0 })
+              }}
             />
             <p className="dsh-atlas-dev-editor-hint">{t('collectionPickerHint')}</p>
+          </div>
+          <div className="dsh-atlas-dev-editor-list" ref={listRef}>
             {packages.length === 0 ? (
               <p className="dsh-atlas-dev-editor-empty">{t('collectionNoMatches')}</p>
             ) : (
               <ul className="dsh-atlas-dev-picker" aria-labelledby={listId}>
                 {packages.map((entry) => {
-                  const { bundle, title, rows } = entry
-                  const whole = selected.has(targetKey({ kind: 'bundle', packageName: bundle.packageName }))
-                  const chosenRows = rows.filter(row => selected.has(targetKey({ kind: 'row', packageName: bundle.packageName, rowId: row.rowId })))
-                  const anyRowChosen = [...selected.values()].some(target => target.kind === 'row' && target.packageName === bundle.packageName)
-                  const chosenRowCount = [...selected.values()].filter(target => target.kind === 'row' && target.packageName === bundle.packageName).length
-                  const expandable = entry.rowCount > 1
-                  const isOpen = expandable && (opened.has(bundle.packageName) || entry.matchedRows)
-                  const artwork = display({ kind: 'bundle', packageName: bundle.packageName }).icon
+                  const { bundle, shown, rows, expandable, chosenRowCount } = entry
+                  const { packageName } = bundle
+                  const whole = selected.has(targetKey({ kind: 'bundle', packageName }))
+                  const badge = whole && expandable ? t('collectionWholeBundle')
+                    : chosenRowCount > 0 ? `${chosenRowCount}/${entry.rowCount}` : undefined
+                  const isOpen = expandable && (entry.matchedRows ? !foldedMatches.has(packageName) : opened.has(packageName))
                   return (
                     <li
-                      key={bundle.packageName}
+                      key={packageName}
                       className="dsh-atlas-dev-picker-package"
-                      data-atlas-dev-collection-package={bundle.packageName}
+                      data-atlas-dev-collection-package={packageName}
                       data-open={isOpen ? '' : undefined}
                     >
                       <div className="dsh-atlas-dev-picker-row">
-                        <span className="dsh-atlas-dev-picker-icon" aria-hidden="true">
-                          <Artwork src={artwork} size={16} />
-                        </span>
-                        <Checkbox
-                          className="dsh-atlas-dev-picker-check"
-                          label={title}
-                          checked={whole}
-                          indeterminate={!whole && anyRowChosen}
+                        <PickerChoice
+                          shown={shown}
+                          pressed={chosenRowCount > 0 ? 'mixed' : whole}
                           disabled={locked}
-                          onChange={(next) => { setBundle(bundle.packageName, next) }}
+                          context={bundle.enabled ? undefined : t('collectionBundleDisabled')}
+                          badge={badge}
+                          onClick={() => { setBundle(packageName, !whole) }}
                         />
-                        {!bundle.enabled && (
-                          <span className="dsh-atlas-dev-picker-meta">{t('collectionBundleDisabled')}</span>
-                        )}
-                        {!whole && chosenRowCount > 0 && (
-                          <span className="dsh-atlas-dev-count" data-partial="">{chosenRowCount}/{entry.rowCount}</span>
-                        )}
                         {expandable && (
                           <button
                             type="button"
                             className="dsh-atlas-dev-picker-expand"
                             aria-expanded={isOpen}
-                            aria-label={t('collectionShowRows', { name: title })}
-                            data-atlas-dev-collection-rows={bundle.packageName}
-                            onClick={() => { toggleOpened(bundle.packageName) }}
+                            aria-label={t('collectionShowRows', { name: shown.title })}
+                            data-atlas-dev-collection-rows={packageName}
+                            onClick={() => { toggleOpened(packageName, entry.matchedRows) }}
                           >
-                            <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
+                            <IconChevronRightOutlineRegular size={16} className="dsh-atlas-dev-chevron" aria-hidden />
                           </button>
                         )}
                       </div>
+                      {isOpen && whole && (
+                        <p className="dsh-atlas-dev-editor-hint dsh-atlas-dev-picker-included">{t('collectionWholeHint')}</p>
+                      )}
                       {isOpen && (
                         <ul className="dsh-atlas-dev-picker-rows">
-                          {rows.map(row => (
-                            <li key={row.rowId} className="dsh-atlas-dev-picker-row-item" data-atlas-dev-collection-row={`${bundle.packageName}#${row.rowId}`}>
-                              <Checkbox
-                                className="dsh-atlas-dev-picker-check dsh-atlas-dev-picker-check-row"
-                                label={row.title}
-                                checked={whole || chosenRows.some(chosen => chosen.rowId === row.rowId)}
+                          {rows.map(({ shown: row, chosen }) => (
+                            <li key={row.id} className="dsh-atlas-dev-picker-row" data-atlas-dev-collection-row={`${packageName}#${row.id}`}>
+                              <PickerChoice
+                                shown={row}
+                                pressed={whole || chosen}
                                 disabled={locked || whole}
-                                {...(whole ? { title: t('collectionRowInBundle') } : {})}
-                                onChange={(next) => { setRow(bundle.packageName, row.rowId, next) }}
+                                hint={whole ? t('collectionRowInBundle') : undefined}
+                                onClick={() => { toggleRow(packageName, row.id) }}
                               />
                             </li>
                           ))}
@@ -806,31 +852,28 @@ function CollectionEditor({
                 })}
               </ul>
             )}
-          </div>
-
-          {stale.length > 0 && (
-            <div className="dsh-atlas-dev-editor-field" data-atlas-dev-collection-stale-list="">
-              <span className="dsh-atlas-dev-editor-label">{t('collectionUnavailableMembers')}</span>
-              <ul className="dsh-atlas-dev-picker">
-                {stale.map(([key, target]) => {
-                  const shown = display(target)
-                  return (
-                    <li key={key} className="dsh-atlas-dev-picker-package" data-atlas-dev-collection-stale={key}>
-                      <div className="dsh-atlas-dev-picker-row">
-                        <Checkbox
-                          className="dsh-atlas-dev-picker-check"
-                          label={shown.parent !== undefined ? `${shown.title} · ${shown.parent}` : shown.title}
-                          checked
+            {stale.length > 0 && (
+              <div className="dsh-atlas-dev-editor-field" data-atlas-dev-collection-stale-list="">
+                <span className="dsh-atlas-dev-editor-label">{t('collectionUnavailableMembers')}</span>
+                <ul className="dsh-atlas-dev-picker">
+                  {stale.map(([key, target]) => {
+                    const shown = display(target)
+                    return (
+                      <li key={key} className="dsh-atlas-dev-picker-row" data-atlas-dev-collection-stale={key}>
+                        <PickerChoice
+                          shown={shown}
+                          context={shown.parent}
+                          pressed
                           disabled={locked}
-                          onChange={() => { update(next => { next.delete(key) }) }}
+                          onClick={() => { update(next => { next.delete(key) }) }}
                         />
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
 
           {prerequisites.length > 0 && (
             <p className="dsh-atlas-dev-editor-hint" data-atlas-dev-collection-prerequisites="">
@@ -973,29 +1016,21 @@ export function PluginsCollections({
 
   const bundleTitle = (packageName: string): string => {
     const info = bundleMeta.get(packageName)
-    return info?.meta?.title ? resolveText(info.meta.title) : packageName
-  }
-
-  const rowTitle = (packageName: string, rowId: string): string => {
-    const row = bundleMeta.get(packageName)?.rows?.find(candidate => candidate.rowId === rowId)
-    if (row?.meta?.title) {
-      const title = resolveText(row.meta.title)
-      if (title !== '') return title
-    }
-    return row?.moduleName ?? rowId
+    return (info?.meta?.title && resolveText(info.meta.title)) || packageName
   }
 
   const display: DisplayResolver = (target) => {
     const info = bundleMeta.get(target.packageName)
     const bundleIcon = typeof info?.meta?.icon === 'string' && info.meta.icon !== '' ? info.meta.icon : undefined
     if (target.kind === 'bundle') {
-      return { title: bundleTitle(target.packageName), ...(bundleIcon !== undefined ? { icon: bundleIcon } : {}) }
+      return { title: bundleTitle(target.packageName), id: target.packageName, icon: bundleIcon }
     }
     const row = info?.rows?.find(candidate => candidate.rowId === target.rowId)
     const rowIcon = typeof row?.meta?.icon === 'string' && row.meta.icon !== '' ? row.meta.icon : undefined
     const icon = rowIcon ?? bundleIcon
     return {
-      title: rowTitle(target.packageName, target.rowId),
+      title: (row?.meta?.title && resolveText(row.meta.title)) || row?.moduleName || target.rowId,
+      id: target.rowId,
       parent: bundleTitle(target.packageName),
       ...(icon !== undefined ? { icon } : {}),
     }
@@ -1124,7 +1159,6 @@ export function PluginsCollections({
           catalog={snapshot.catalog}
           display={display}
           bundleTitle={bundleTitle}
-          rowTitle={rowTitle}
           disabled={disabled}
           canOperate={canOperate}
           t={t}

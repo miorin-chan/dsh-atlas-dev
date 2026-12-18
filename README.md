@@ -17,10 +17,12 @@ and use **npm / Local** in this panel or at the top of any manageable plugin det
 For local aggregate bundles, use the member list or the top of a sub-plugin detail page
 to switch individual sub-plugins between local checkouts and bundled npm dependencies
 via managed overlays under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
-The same panel keeps named plugin collections.
-A collection can contain whole bundles or individual rows, and its three-state switch turns them
-on or off together: when it is partially on, drag it toward off or on.
-Turning on a row selects its bundle first.
+In **Plugin collections → New collection**, search by name or ID.
+Select a row to add or remove a bundle, or use the arrow to choose individual plugins.
+Selected rows have a checkmark and a highlighted background.
+The total includes all selections across searches.
+A whole bundle counts as one item. Use the three-state switch to turn a saved collection on or off.
+When it is partially on, drag toward either end. Turning on a row selects its bundle first.
 Collections are stored in the current profile's DSH Host storage; editing or deleting one does not change plugin state.
 It also observes host slot crashes, silent slot retirements, client module load or activation failures,
 and single-plugin attributed long animation frames: completely invisible while healthy,
@@ -37,5 +39,8 @@ The screenshots show the Chinese UI.
 ![Locally linked Mobile Modular Improvement Plan with two members sourced from npm](docs/assets/screenshots/main-light.png)
 
 [Main view in dark mode](docs/assets/screenshots/main-dark.png)
+
+[Choosing collection members](docs/assets/screenshots/collection-light.png) ·
+[Mobile in dark mode](docs/assets/screenshots/collection-mobile-dark.png)
 
 [Development and verification](docs/README.md)

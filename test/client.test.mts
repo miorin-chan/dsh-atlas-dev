@@ -7,6 +7,8 @@ import { act, create, type ReactTestInstance } from 'react-test-renderer'
 import { COLLECTIONS_ROUTE } from '../lib/collection-types.js'
 import { LOCAL_DEV_ROUTE } from '../lib/local-dev-types.js'
 
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
 let registration: { id: string; factory: (require: (id: string) => unknown) => { name?: string; inject: string[]; apply: (ctx: unknown) => void } }
 ;(globalThis as Record<string, unknown>).window = {
   __ModuleLoader__: { load(entry: typeof registration) { registration = entry } },
@@ -37,32 +39,7 @@ const testPrimitivesStub = {
     'data-button-size': size,
     ...rest,
   }, icon as never, children as never),
-  Checkbox: ({
-    label,
-    checked,
-    indeterminate,
-    disabled,
-    title,
-    className,
-    onChange,
-  }: {
-    label: string
-    checked: boolean
-    indeterminate?: boolean
-    disabled?: boolean
-    title?: string
-    className?: string
-    onChange: (next: boolean) => void
-  }) => createElement('input', {
-    type: 'checkbox',
-    className,
-    title,
-    checked,
-    disabled: Boolean(disabled),
-    'data-checkbox': label,
-    'aria-checked': indeterminate ? 'mixed' : checked,
-    onChange: (event: { target: { checked: boolean } }) => { onChange(event.target.checked) },
-  }),
+  IconCheckOutlineMedium: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'check', ...props }),
   IconChevronRightOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevron-right', ...props }),
   IconChevronsUpDownOutlineMedium: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'chevrons-up-down', ...props }),
   IconCloseOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'close', ...props }),
@@ -147,6 +124,12 @@ const testPrimitivesStub = {
 
 const plugin = registration!.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? testPrimitivesStub : testRequire(id))
 
+function mountSync(element: Parameters<typeof create>[0]): ReturnType<typeof create> {
+  let view: ReturnType<typeof create>
+  act(() => { view = create(element) })
+  return view!
+}
+
 function textContent(node: ReactTestInstance): string {
   return node.children
     .map(child => (typeof child === 'string' ? child : textContent(child)))
@@ -216,7 +199,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
 
   // Healthy state: shell.overlay pill renders null (completely invisible)
   const overlaySlot = slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')!
-  const healthyOverlay = create(createElement(overlaySlot.render as never, {
+  const healthyOverlay = mountSync(createElement(overlaySlot.render as never, {
     t: (key: string) => locales.get('dsh-atlas-dev')?.zh[key] ?? key,
   }))
   assert.equal(healthyOverlay.toJSON(), null)
@@ -249,7 +232,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(slots.has('plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'), false)
   const renderShortcut = () => createElement(shortcut.render as never)
   navigationAvailable = false
-  const view = create(renderShortcut())
+  const view = mountSync(renderShortcut())
   assert.equal(view.toJSON(), null)
   navigationAvailable = true
   act(() => view.update(renderShortcut()))
@@ -1060,21 +1043,21 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     const DetailSection = slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')!
     const DevPanel = slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
 
-    const overlayView = create(createElement(Overlay as never, { t }))
-    const badgeView = create(createElement(DetailBadge as never, {
+    const overlayView = mountSync(createElement(Overlay as never, { t }))
+    const badgeView = mountSync(createElement(DetailBadge as never, {
       subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-premount-broken', installed: true, official: false } },
       t,
     }))
-    const shadowedBadgeView = create(createElement(DetailBadge as never, {
+    const shadowedBadgeView = mountSync(createElement(DetailBadge as never, {
       subject: { kind: 'bundle', pkg: { name: '@deepseek-ai/dsh-client-ui-workspace', installed: true, official: true } },
       t,
     }))
-    const sectionView = create(createElement(DetailSection as never, {
+    const sectionView = mountSync(createElement(DetailSection as never, {
       subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-crash-demo', installed: true, official: false } },
       t,
       useRemoteAccess: () => true,
     }))
-    const aggregateBadgeView = create(createElement(DetailBadge as never, {
+    const aggregateBadgeView = mountSync(createElement(DetailBadge as never, {
       subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-list', installed: true, official: false } },
       t,
     }))
@@ -1851,15 +1834,15 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
   }
 })
 
-test('edits a collection with exclusive bundle or row choices, search, prerequisites, a confirmed delete', async () => {
+test('edits a collection with whole-row choices, search, prerequisites and a confirmed delete', async () => {
   const savedId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
   let collections: Array<Record<string, unknown>> = []
   const bundleMeta = [
     {
       name: '@scope/alpha',
-      meta: { title: 'Alpha' },
+      meta: { title: 'Alpha', icon: 'alpha.svg' },
       rows: [
-        { rowId: 'a', moduleName: '@scope/a', meta: { title: 'Row A' } },
+        { rowId: 'a', moduleName: '@scope/a', meta: { title: 'Row A', icon: 'member-a.svg' } },
         { rowId: 'b', moduleName: '@scope/b', meta: { title: 'Row B' } },
       ],
     },
@@ -1906,10 +1889,13 @@ test('edits a collection with exclusive bundle or row choices, search, prerequis
 
   try {
     const dialog = (title: string) => view.root.findAll(node => node.props.role === 'dialog' && node.props['data-modal-title'] === title)
-    const box = (label: string) => view.root.find(node => node.type === 'input' && node.props['data-checkbox'] === label)
-    const check = async (label: string, checked: boolean) => {
-      await act(async () => { box(label).props.onChange({ target: { checked } }) })
+    const choice = (id: string) => view.root.find(node => node.type === 'button' && node.props['aria-pressed'] !== undefined
+      && node.findAllByType('bdi').some(identifier => textContent(identifier) === id))
+    const pick = async (id: string) => {
+      assert.equal(choice(id).props.disabled, false)
+      await act(async () => { choice(id).props.onClick() })
     }
+    const marks = (id: string) => choice(id).findAllByProps({ 'data-icon': 'check' }).length
     const pressed = async (props: Record<string, string>) => {
       await act(async () => {
         view.root.findByProps(props).props.onClick()
@@ -1929,39 +1915,62 @@ test('edits a collection with exclusive bundle or row choices, search, prerequis
 
     await pressed({ 'data-atlas-dev-collection-new': '' })
     assert.equal(dialog('collectionNew').length, 1)
+    assert.deepEqual(selectedCount(), [0])
+    assert.equal(dialog('collectionNew')[0]!.findAllByProps({ type: 'checkbox' }).length, 0)
+    assert.equal(view.root.findByProps({ 'data-atlas-dev-collection-selected': 0 }).props.role, 'status')
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection-delete'] !== undefined).length, 0)
 
-    // Blocked bundles are not offered; only a bundle with several rows can be opened.
+    // Blocked bundles are not offered. A bundle without children has no disclosure button.
     assert.deepEqual(listed(), ['@scope/alpha', '@scope/beta'])
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection-rows'] === '@scope/beta').length, 0)
     assert.equal(rowItems().length, 0)
     await pressed({ 'data-atlas-dev-collection-rows': '@scope/alpha' })
     assert.equal(rowItems().length, 2)
+    assert.match(textContent(choice('@scope/alpha')), /Alpha.*@scope\/alpha/)
+    assert.match(textContent(choice('a')), /Row A/)
+    assert.equal(choice('@scope/alpha').findByType('img').props.src, 'alpha.svg')
+    assert.equal(choice('a').findByType('img').props.src, 'member-a.svg')
+    assert.equal(choice('b').findByType('img').props.src, 'alpha.svg')
+    assert.equal(marks('a'), 0)
+    assert.deepEqual(selectedCount(), [0])
 
     // The whole bundle covers its rows, which show as chosen and cannot be picked on their own.
-    await check('Alpha', true)
-    assert.equal(box('Row A').props.checked, true)
-    assert.equal(box('Row A').props.disabled, true)
-    assert.equal(box('Row A').props.title, 'collectionRowInBundle')
+    await pick('@scope/alpha')
+    assert.equal(choice('@scope/alpha').props['aria-pressed'], true)
+    assert.equal(choice('a').props['aria-pressed'], true)
+    assert.equal(marks('@scope/alpha'), 1)
+    assert.match(textContent(choice('@scope/alpha')), /collectionWholeBundle/)
+    assert.match(textContent(dialog('collectionNew')[0]!), /collectionWholeHint/)
+    assert.equal(choice('a').props.disabled, true)
+    assert.equal(choice('a').props.title, 'collectionRowInBundle')
     assert.deepEqual(selectedCount(), [1])
     assert.equal(prerequisites().length, 0)
-    await check('Alpha', false)
-    assert.equal(box('Row A').props.disabled, false)
-    assert.deepEqual(selectedCount(), [])
+    await pick('@scope/alpha')
+    assert.equal(choice('a').props.disabled, false)
+    assert.doesNotMatch(textContent(dialog('collectionNew')[0]!), /collectionWholeHint/)
+    assert.deepEqual(selectedCount(), [0])
 
     // A single row of a disabled bundle marks the bundle partial and names it as a prerequisite.
-    await check('Row A', true)
-    assert.equal(box('Alpha').props['aria-checked'], 'mixed')
+    await pick('a')
+    assert.equal(choice('@scope/alpha').props['aria-pressed'], 'mixed')
+    assert.equal(marks('@scope/alpha'), 0)
+    assert.equal(marks('a'), 1)
+    assert.equal(marks('b'), 0)
+    assert.match(textContent(choice('@scope/alpha')), /1\/2/)
     assert.equal(prerequisites().length, 1)
-    await check('Beta', true)
+    await pick('a')
+    assert.equal(choice('a').props['aria-pressed'], false)
+    assert.deepEqual(selectedCount(), [0])
+    await pick('a')
+    await pick('@scope/beta')
     assert.deepEqual(selectedCount(), [2])
 
     // Choosing the whole bundle afterwards replaces its rows; a row chosen again stands alone.
-    await check('Alpha', true)
+    await pick('@scope/alpha')
     assert.deepEqual(selectedCount(), [2])
     assert.equal(prerequisites().length, 0)
-    await check('Alpha', false)
-    await check('Row A', true)
+    await pick('@scope/alpha')
+    await pick('a')
     assert.deepEqual(selectedCount(), [2])
 
     // Search narrows to matching packages or rows and opens a package whose rows matched.
@@ -1970,8 +1979,16 @@ test('edits a collection with exclusive bundle or row choices, search, prerequis
     await type('collectionSearch', 'row b')
     assert.deepEqual(listed(), ['@scope/alpha'])
     assert.deepEqual(rowItems().map(node => node.props['data-atlas-dev-collection-row']), ['@scope/alpha#b'])
+    assert.deepEqual(selectedCount(), [2])
+    assert.match(textContent(choice('@scope/alpha')), /1\/2/)
+    await pressed({ 'data-atlas-dev-collection-rows': '@scope/alpha' })
+    assert.equal(rowItems().length, 0)
+    await type('collectionSearch', '@scope/b')
+    assert.equal(rowItems().length, 1)
+    assert.equal(marks('b'), 0)
     await type('collectionSearch', 'zzz')
     assert.deepEqual(listed(), [])
+    assert.deepEqual(selectedCount(), [2])
     assert.match(textContent(dialog('collectionNew')[0]!), /collectionNoMatches/)
     await type('collectionSearch', '')
 
@@ -1997,7 +2014,7 @@ test('edits a collection with exclusive bundle or row choices, search, prerequis
     assert.equal(dialog('collectionEditTitle').length, 1)
     assert.equal(input('collectionNamePlaceholder').props.value, 'Dev set')
     assert.deepEqual(selectedCount(), [2])
-    assert.equal(box('Row A').props.checked, true)
+    assert.equal(choice('a').props['aria-pressed'], true)
 
     // Deleting asks first; cancelling the confirmation keeps the collection.
     await pressed({ 'data-atlas-dev-collection-delete': '' })
@@ -2017,6 +2034,81 @@ test('edits a collection with exclusive bundle or row choices, search, prerequis
     assert.equal(dialog('collectionEditTitle').length, 0)
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 0)
     assert.equal(requests.filter(request => request.action === 'toggle').length, 0)
+  } finally {
+    close()
+  }
+})
+
+test('one child with the same title as its bundle remains identifiable and selectable by ID', async () => {
+  const pkg = '@scope/project'
+  const root = '@scope/standalone'
+  const child = { rowId: 'feature-17', moduleName: '@scope/child', meta: { title: 'Project' } }
+  const single = { rowId: 'unique-root', moduleName: root }
+  const { view, requests, close } = await mountCollectionsPanel([
+    { name: pkg, meta: { title: 'Project' }, rows: [child] },
+    { name: root, rows: [single] },
+  ], () => ({
+    available: true,
+    collections: [],
+    catalog: [
+      { packageName: pkg, enabled: true, rows: [child] },
+      { packageName: root, enabled: true, rows: [single] },
+    ],
+  }))
+  try {
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.onClick() })
+    const byId = (id: string) => view.root.findByProps({ 'data-atlas-dev-collection-row': id }).findByType('button')
+    const search = async (value: string) => {
+      await act(async () => { view.root.findByProps({ type: 'search' }).props.onChange({ currentTarget: { value } }) })
+    }
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-rows': root }).length, 0)
+    const arrow = () => view.root.findByProps({ 'data-atlas-dev-collection-rows': pkg })
+    assert.equal(arrow().props['aria-expanded'], false)
+    await search('FEATURE-17')
+    const button = byId(`${pkg}#feature-17`)
+    assert.equal(arrow().props['aria-expanded'], true)
+    assert.equal(textContent(button), 'Projectfeature-17')
+    assert.equal(button.findByType('svg').props['data-artwork'], 'subagent')
+    await act(async () => { button.props.onClick() })
+    assert.equal(button.props['aria-pressed'], true)
+    await search('unique-root')
+    assert.match(textContent(byId(`${root}#unique-root`)), /unique-root/)
+    await search('')
+    assert.equal(arrow().props['aria-expanded'], false)
+    await act(async () => { arrow().props.onClick() })
+    assert.equal(byId(`${pkg}#feature-17`).props['aria-pressed'], true)
+    assert.equal(requests.some(request => ['save', 'toggle'].includes(String(request.action))), false)
+  } finally {
+    close()
+  }
+})
+
+test('editing a saved collection uses the same IDs and allows removing an unavailable row from the draft', async () => {
+  const id = 'ed1aee91-c86b-403a-8089-00000000001a'
+  const target = { kind: 'row', packageName: '@scope/old', rowId: 'gone' }
+  const { view, requests, close } = await mountCollectionsPanel([], () => ({
+    available: true,
+    catalog: [],
+    collections: [{
+      id, revision: 1, createdAt: 2, name: 'Offline', state: 'empty', onCount: 0, offCount: 0,
+      unavailableCount: 1, blockedCount: 0, members: [{ target, status: 'unavailable' }],
+    }],
+  }))
+  try {
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': id }).props.onClick() })
+    const outline = view.root.findByProps({ 'data-atlas-dev-collection-members': id })
+    assert.match(textContent(outline), /gone@scope\/old/)
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-edit': id }).props.onClick() })
+    const stale = view.root.findByProps({ 'data-atlas-dev-collection-stale': 'row:@scope/old#gone' }).findByType('button')
+    assert.equal(stale.props['aria-pressed'], true)
+    assert.equal(textContent(stale), 'gone@scope/old')
+    assert.equal(stale.findAllByType('bdi').length, 0, 'fallback ID should not be repeated')
+    await act(async () => { stale.props.onClick() })
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-stale-list': '' }).length, 0)
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-selected': 0 }).length, 1)
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-cancel': '' }).props.onClick() })
+    assert.match(textContent(outline), /gone/)
+    assert.equal(requests.some(request => ['save', 'delete', 'toggle'].includes(String(request.action))), false)
   } finally {
     close()
   }
