@@ -23,7 +23,8 @@ Selected rows have a checkmark and a highlighted background.
 The total includes all selections across searches.
 A whole bundle counts as one item.
 Click **N selected** to review, search or remove selected members grouped by bundle.
-Click it again to restore your search, expanded bundles and scroll position.
+Use **Undo** below the search box to restore the last member you removed.
+Click **N selected** again to restore your search, expanded bundles and scroll position.
 Use the three-state switch to turn a saved collection on or off.
 When it is partially on, drag toward either end. Turning on a row selects its bundle first.
 Collections are stored in the current profile's DSH Host storage; editing or deleting one does not change plugin state.

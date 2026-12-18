@@ -497,6 +497,13 @@ interface SelectionFilter {
   readonly folded: ReadonlySet<string>
 }
 
+interface MemberRemoval {
+  readonly target: CollectionTarget
+  readonly previous: ReadonlyMap<string, CollectionTarget>
+  readonly view: SelectionFilter
+  readonly scrollTop: number
+}
+
 /** Only the adjacent disclosure button expands a package. The rest of the row toggles membership. */
 function PickerChoice({
   shown, pressed, disabled, hint, context, badge, onClick,
@@ -562,12 +569,16 @@ function CollectionEditor({
   const listId = useId()
   const listRef = useRef<HTMLDivElement>(null)
   const filterRef = useRef<HTMLButtonElement>(null)
-  const focusAfterRemoval = useRef<HTMLButtonElement | null>(null)
+  const undoRef = useRef<HTMLButtonElement>(null)
+  const focusAfterRemoval = useRef<HTMLButtonElement | 'undo' | null>(null)
+  const scrollAfterRemoval = useRef(0)
+  const scrollAfterUndo = useRef<number | null>(null)
   const catalogScrollTop = useRef(0)
   const editing = request.mode === 'edit' ? request.collection : undefined
   const [name, setName] = useState(editing?.name ?? '')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<SelectionFilter>()
+  const [removal, setRemoval] = useState<MemberRemoval>()
   const [selected, setSelected] = useState<ReadonlyMap<string, CollectionTarget>>(
     () => new Map((editing?.members ?? []).map(member => [targetKey(member.target), member.target])),
   )
@@ -582,10 +593,12 @@ function CollectionEditor({
   const selectedOnly = filter !== undefined
   const searchLabel = t(selectedOnly ? 'collectionSearchSelected' : 'collectionSearch')
   const countLabel = t('collectionSelectedCount', { count: selected.size })
+  const removed = removal && display(removal.target)
 
   // The original search and disclosure sets stay intact while reviewing the selection.
   function toggleFilter(): void {
     if (!selectedOnly) catalogScrollTop.current = listRef.current?.scrollTop ?? 0
+    setRemoval(undefined)
     setFilter(selectedOnly ? undefined : { search: '', folded: new Set() })
   }
 
@@ -594,14 +607,20 @@ function CollectionEditor({
     if (listRef.current) listRef.current.scrollTop = selectedOnly ? 0 : catalogScrollTop.current
   }, [selectedOnly])
 
-  // A removed row can take its entire group with it. Reveal the new keyboard target after reflow.
+  // A removed row can take its whole group with it. Measure the shortened list after focus moves.
   useLayoutEffect(() => {
-    const button = focusAfterRemoval.current
-    if (!button) return
-    focusAfterRemoval.current = null
-    button.focus({ preventScroll: true })
-    if (button.matches(':focus-visible')) button.scrollIntoView({ block: 'nearest' })
-  }, [selected])
+    if (removal) {
+      const button = focusAfterRemoval.current === 'undo' ? undoRef.current : focusAfterRemoval.current
+      focusAfterRemoval.current = null
+      button?.focus({ preventScroll: true })
+      if (button?.matches(':focus-visible')) button.scrollIntoView({ block: 'nearest' })
+      scrollAfterRemoval.current = listRef.current?.scrollTop ?? 0
+    } else if (scrollAfterUndo.current !== null) {
+      if (listRef.current) listRef.current.scrollTop = scrollAfterUndo.current
+      scrollAfterUndo.current = null
+      filterRef.current?.focus({ preventScroll: true })
+    }
+  }, [removal])
 
   const selectable = catalog.filter(bundle => bundle.blocked === undefined)
   const availableKeys = new Set(selectable.flatMap(bundle => [
@@ -650,40 +669,44 @@ function CollectionEditor({
     }]
   })
 
-  function update(change: (next: Map<string, CollectionTarget>) => void): void {
+  function rememberRemoval(target: CollectionTarget, view: SelectionFilter): void {
     const list = listRef.current
-    if (selectedOnly && list && list.contains(list.ownerDocument.activeElement)) {
+    if (list && list.contains(list.ownerDocument.activeElement)) {
       const choices = Array.from(list.querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"]:enabled'))
       const index = choices.findIndex(button => button === list.ownerDocument.activeElement)
-      if (index >= 0) focusAfterRemoval.current = choices[index + 1] ?? choices[index - 1] ?? filterRef.current
+      if (index >= 0) focusAfterRemoval.current = choices[index + 1] ?? choices[index - 1] ?? 'undo'
     }
-    setSelected((previous) => {
-      const next = new Map(previous)
-      change(next)
-      return next
-    })
+    // Draft edits always use a new map, so this also preserves the original member order.
+    setRemoval({ target, previous: selected, view, scrollTop: list?.scrollTop ?? 0 })
+  }
+
+  function toggleMember(target: CollectionTarget): void {
+    if (locked) return
+    const key = targetKey(target)
+    const next = new Map(selected)
+    if (next.delete(key)) {
+      if (filter) rememberRemoval(target, filter)
+    } else {
+      if (filter) return
+      if (target.kind === 'bundle') {
+        for (const [rowKey, row] of next) {
+          if (row.kind === 'row' && row.packageName === target.packageName) next.delete(rowKey)
+        }
+      } else if (next.has(targetKey({ kind: 'bundle', packageName: target.packageName }))) return
+      next.set(key, target)
+    }
+    setSelected(next)
     setError(undefined)
   }
 
-  function setBundle(packageName: string, checked: boolean): void {
-    update((next) => {
-      for (const [key, target] of [...next]) {
-        if (target.kind === 'row' && target.packageName === packageName) next.delete(key)
-      }
-      const key = targetKey({ kind: 'bundle', packageName })
-      if (checked) next.set(key, { kind: 'bundle', packageName })
-      else next.delete(key)
-    })
-  }
-
-  function toggleRow(packageName: string, rowId: string): void {
-    update((next) => {
-      if (next.has(targetKey({ kind: 'bundle', packageName }))) return
-      const target = { kind: 'row', packageName, rowId } as const
-      const key = targetKey(target)
-      if (next.has(key)) next.delete(key)
-      else next.set(key, target)
-    })
+  function undoRemoval(): void {
+    if (locked || !filter || !removal) return
+    // Recover the lost offset at the end of a list, but respect later scrolling, searching or folding.
+    const top = listRef.current?.scrollTop ?? 0
+    scrollAfterUndo.current = filter === removal.view && top === scrollAfterRemoval.current ? removal.scrollTop : top
+    setSelected(removal.previous)
+    setRemoval(undefined)
+    setError(undefined)
   }
 
   function toggleOpened(packageName: string, matchedRows: boolean): void {
@@ -859,7 +882,29 @@ function CollectionEditor({
                 listRef.current?.scrollTo({ top: 0 })
               }}
             />
-            <p className="dsh-atlas-dev-editor-hint">{t(selectedOnly ? 'collectionSelectionHint' : 'collectionPickerHint')}</p>
+            <div className="dsh-atlas-dev-editor-guidance">
+              <p className="dsh-atlas-dev-editor-hint" aria-hidden={!!removal}>
+                {t(selectedOnly ? 'collectionSelectionHint' : 'collectionPickerHint')}
+              </p>
+              <div className="dsh-atlas-dev-editor-removal">
+                <span id={`${listId}-removed`} role="status" title={removed?.id}>
+                  {removed && t('collectionRemoved', { name: removed.title })}
+                </span>
+                {removal && (
+                  <Button
+                    ref={undoRef}
+                    variant="outline"
+                    size="sm"
+                    data-atlas-dev-collection-undo={targetKey(removal.target)}
+                    aria-describedby={`${listId}-removed`}
+                    disabled={locked}
+                    onClick={undoRemoval}
+                  >
+                    {t('collectionUndo')}
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
           <div className="dsh-atlas-dev-editor-list" id={listId} ref={listRef}>
             {packages.length === 0 && stale.length === 0 && (
@@ -891,7 +936,7 @@ function CollectionEditor({
                           disabled={locked || (selectedOnly && !whole)}
                           context={bundle.enabled ? undefined : t('collectionBundleDisabled')}
                           badge={badge}
-                          onClick={() => { setBundle(packageName, !whole) }}
+                          onClick={() => { toggleMember({ kind: 'bundle', packageName }) }}
                         />
                         {showArrow && (
                           <button
@@ -918,7 +963,7 @@ function CollectionEditor({
                                 pressed={whole || chosen}
                                 disabled={locked || whole}
                                 hint={whole ? t('collectionRowInBundle') : undefined}
-                                onClick={() => { toggleRow(packageName, row.id) }}
+                                onClick={() => { toggleMember({ kind: 'row', packageName, rowId: row.id }) }}
                               />
                             </li>
                           ))}
@@ -942,7 +987,7 @@ function CollectionEditor({
                           context={shown.parent}
                           pressed
                           disabled={locked}
-                          onClick={() => { update(next => { next.delete(key) }) }}
+                          onClick={() => { toggleMember(target) }}
                         />
                       </li>
                     )

@@ -2127,9 +2127,130 @@ test('reviewing selected members keeps their hierarchy and restores the catalog 
     await click(bundle('beta'))
     assert.match(textContent(view.root), /collectionNoSelection/)
     assert.equal(filter().props['aria-pressed'], true)
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-undo': 'bundle:beta' }))
     await click(filter())
     assert.equal(list.scrollTop, 84)
     assert.deepEqual(listed('row'), ['alpha#first', 'alpha#other'])
+    await click(filter())
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-undo': 'bundle:beta' }).length, 0)
+    assert.match(textContent(view.root), /collectionNoSelection/)
+    assert.equal(requests.some(request => ['save', 'toggle', 'delete'].includes(String(request.action))), false)
+  } finally {
+    close()
+  }
+})
+
+test('undo restores a selected row or whole bundle in order without reverting later searches, folds or scrolling', async () => {
+  let maxScroll = 340
+  let offset = 0
+  const list = {
+    get scrollTop() { return Math.min(offset, maxScroll) },
+    set scrollTop(value: number) { offset = Math.min(value, maxScroll) },
+    scrollTo({ top }: { top: number }) { this.scrollTop = top },
+    ownerDocument: { activeElement: null },
+    contains: () => false,
+  }
+  const catalog = ['alpha', 'beta'].map(packageName => ({
+    packageName, enabled: true,
+    rows: ['one', 'two'].map(rowId => ({ rowId, moduleName: `@${packageName}/${rowId}` })),
+  }))
+  const { view, requests, close } = await mountCollectionsPanel([], () => ({ available: true, collections: [], catalog }), {
+    createNodeMock: node => node.props.className === 'dsh-atlas-dev-editor-list' ? list : null,
+  })
+  try {
+    const click = async (button: ReactTestInstance) => {
+      assert.ok(!button.props.disabled)
+      await act(async () => { button.props.onClick() })
+    }
+    const field = (type: string) => view.root.findByProps({ 'data-atlas-dev-collection-editor': 'new' })
+      .find(node => node.type === 'input' && node.props.type === type)
+    const type = async (kind: string, value: string) => {
+      await act(async () => { field(kind).props.onChange({ currentTarget: { value } }) })
+    }
+    const undo = () => view.root.findAll(node => node.type === 'button' && node.props['data-atlas-dev-collection-undo'] !== undefined)
+    const filter = () => click(view.root.findByProps({ 'data-atlas-dev-collection-filter': '' }))
+    const arrow = () => view.root.findByProps({ 'data-atlas-dev-collection-rows': 'alpha' })
+    const row = (id: string) => view.root.findByProps({ 'data-atlas-dev-collection-row': `alpha#${id}` }).findByType('button')
+    const whole = () => view.root.findByProps({ 'data-atlas-dev-collection-package': 'beta' }).findAllByType('button')[0]!
+    await click(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }))
+    await type('text', 'Review')
+    await click(arrow())
+    await click(row('one'))
+    await click(whole())
+    await click(row('two'))
+    await click(row('two'))
+    assert.equal(undo().length, 0, 'unfiltered edits do not create an undo prompt')
+    await click(row('two'))
+    list.scrollTop = 115
+    await filter()
+    await type('search', 'ALPHA')
+    list.scrollTop = maxScroll
+    await act(async () => {
+      row('one').props.onClick()
+      maxScroll = 260 // The browser clamps the offset when the selected list shrinks.
+    })
+    assert.equal(list.scrollTop, 260)
+    assert.equal(undo()[0]!.props['data-atlas-dev-collection-undo'], 'row:alpha#one')
+    assert.equal(view.root.findByProps({ id: undo()[0]!.props['aria-describedby'] }).props.title, 'one')
+    await act(async () => {
+      undo()[0]!.props.onClick()
+      maxScroll = 340
+    })
+    assert.equal(list.scrollTop, 340)
+    assert.equal(field('search').props.value, 'ALPHA')
+    assert.equal(row('one').props['aria-pressed'], true)
+    assert.equal(undo().length, 0)
+    await type('search', '')
+    list.scrollTop = 140
+    await click(whole())
+    assert.equal(undo()[0]!.props['data-atlas-dev-collection-undo'], 'bundle:beta')
+    list.scrollTop = 87
+    await click(undo()[0]!)
+    assert.equal(list.scrollTop, 87)
+    assert.equal(whole().props['aria-pressed'], true)
+    await click(row('two'))
+    await type('search', 'alpha')
+    await click(arrow())
+    await click(undo()[0]!)
+    assert.equal(field('search').props.value, 'alpha')
+    assert.equal(arrow().props['aria-expanded'], false)
+    assert.equal(list.scrollTop, 0)
+    await filter()
+    assert.equal(list.scrollTop, 115)
+    assert.equal(requests.some(request => request.action === 'save'), false)
+    await click(view.root.findByProps({ 'data-atlas-dev-collection-save': '' }))
+    assert.deepEqual(requests.find(request => request.action === 'save')?.members, [
+      { kind: 'row', packageName: 'alpha', rowId: 'one' },
+      { kind: 'bundle', packageName: 'beta' },
+      { kind: 'row', packageName: 'alpha', rowId: 'two' },
+    ])
+  } finally {
+    close()
+  }
+})
+
+test('undo covers only the most recent removal, even when the selection became empty', async () => {
+  const catalog = ['first', 'last'].map(packageName => ({ packageName, enabled: true, rows: [] }))
+  const { view, requests, close } = await mountCollectionsPanel([], () => ({ available: true, collections: [], catalog }))
+  try {
+    const click = async (attribute: string, value = '') => {
+      const node = view.root.findByProps({ [`data-atlas-dev-collection-${attribute}`]: value })
+      const button = attribute === 'package' ? node.findByType('button') : node
+      await act(async () => { button.props.onClick() })
+    }
+    await click('new')
+    await click('package', 'first')
+    await click('package', 'last')
+    await click('filter')
+    await click('package', 'first')
+    await click('package', 'last')
+    assert.match(textContent(view.root), /collectionNoSelection/)
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-undo': 'bundle:first' }).length, 0)
+    await click('undo', 'bundle:last')
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-selected': 1 }))
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-package': 'last' }))
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-package': 'first' }).length, 0)
+    assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection-undo'] !== undefined).length, 0)
     assert.equal(requests.some(request => ['save', 'toggle', 'delete'].includes(String(request.action))), false)
   } finally {
     close()
@@ -2212,6 +2333,12 @@ test('editing a saved collection uses the same IDs and allows removing an unavai
     assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-stale-list': '' }).length, 0)
     assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-selected': 0 }).length, 1)
     assert.match(textContent(view.root), /collectionNoSelection/)
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-undo': 'row:@scope/old#gone' }).props.onClick() })
+    assert.equal(view.root.findByProps({ type: 'search' }).props.value, 'GONE')
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-stale': 'row:@scope/old#gone' }))
+    await act(async () => {
+      view.root.findByProps({ 'data-atlas-dev-collection-stale': 'row:@scope/old#gone' }).findByType('button').props.onClick()
+    })
     await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-cancel': '' }).props.onClick() })
     assert.match(textContent(outline), /gone/)
     assert.equal(requests.some(request => ['save', 'delete', 'toggle'].includes(String(request.action))), false)

@@ -906,6 +906,40 @@ const COLLECTION_EDITOR_CSS = `
   color: var(--dsw-alias-label-secondary);
   overflow-wrap: anywhere;
 }
+/* Keep the hint's line breaks as the size of the slot, even for long member names. */
+.dsh-atlas-dev-editor-guidance {
+  position: relative;
+  min-width: 0;
+}
+.dsh-atlas-dev-editor-guidance > [aria-hidden='true'] {
+  visibility: hidden;
+}
+.dsh-atlas-dev-editor-removal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.dsh-atlas-dev-editor-removal > [role='status'] {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-atlas-dev-editor-removal:has(button) {
+  pointer-events: auto;
+}
+.dsh-atlas-dev-editor-removal > button {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--picker-accent);
+  font-weight: 500;
+  touch-action: manipulation;
+}
 .dsh-atlas-dev-editor-empty {
   margin: 0;
   padding: 32px 0;
@@ -1048,6 +1082,7 @@ const COLLECTION_EDITOR_CSS = `
 .dsh-atlas-dev-picker-choice:enabled:active {
   background: var(--dsw-alias-interactive-bg-active);
 }
+.dsh-atlas-dev-editor-removal > button:focus-visible,
 .dsh-atlas-dev-editor-count:focus-visible,
 .dsh-atlas-dev-picker-choice:focus-visible,
 .dsh-atlas-dev-picker-expand:focus-visible {
@@ -1090,6 +1125,9 @@ const COLLECTION_EDITOR_CSS = `
   .dsh-atlas-dev-picker-title > span:first-child,
   .dsh-atlas-dev-editor-hint {
     text-wrap: balance;
+  }
+  .dsh-atlas-dev-editor-removal > [role='status'] {
+    font-size: 12px;
   }
   .dsh-atlas-dev-picker-choice {
     gap: 5px;
