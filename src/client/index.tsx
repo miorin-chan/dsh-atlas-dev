@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type { BundleInfo, ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import type { PluginConfigViewProps, PluginDetailProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import type { PluginDetailProps, PluginTabProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   Button,
   Input,
@@ -53,6 +53,7 @@ import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
 const NS = 'dsh-atlas-dev'
 const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
 const CONFIG_SLOT = 'plugins.bundle.config'
+const TAB_SLOT = 'plugins.tab'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
 const DETAIL_SECTION_SLOT = 'plugins.detail.section'
@@ -67,7 +68,10 @@ type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get
   remote: ClientRemote
   configForms: Context['configForms']
 }
-type PanelProps = PluginConfigViewProps & Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess'>
+type ConfigProps = Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess' | 'view'>
+type TabProps = Pick<PropsRuntime<typeof TAB_SLOT>, 'useRemoteAccess' | 'openPackage'>
+type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage'>>
+type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps
 type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
@@ -125,6 +129,32 @@ export function apply(ctx: ClientContext): void {
   const resolveText = (text: Parameters<LocaleRuntime['resolveText']>[0]) => ctx.locale.resolveText(text)
   const getPluginNavigation = () => (typeof ctx.get === 'function' ? ctx.get('pluginNavigation') : undefined)
 
+  function getBundleOpener(): PluginTabProps['openPackage'] | undefined {
+    const navigation = getPluginNavigation()
+    return navigation?.openBundle?.bind(navigation)
+  }
+
+  function OpenBundleButton({ packageName, title, openPackage }: {
+    readonly packageName: string
+    readonly title: string
+    readonly openPackage: PluginTabProps['openPackage']
+  }) {
+    const label = t('openBundleDetails', { name: title })
+    return (
+      <Tooltip label={label} side="top" portal delayMs={200}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="dsh-atlas-dev-open"
+          data-atlas-dev-open={packageName}
+          aria-label={label}
+          icon={<OpenDetailsIcon />}
+          onClick={() => openPackage(packageName)}
+        />
+      </Tooltip>
+    )
+  }
+
   function BundleDevRow({
     status,
     bundleInfo,
@@ -134,7 +164,7 @@ export function apply(ctx: ClientContext): void {
     busy,
     busyTarget,
     canSwitch,
-    canNavigate,
+    openPackage,
     isExpanded,
     onToggleExpand,
     faultCount,
@@ -149,14 +179,13 @@ export function apply(ctx: ClientContext): void {
     readonly busy: boolean
     readonly busyTarget?: BusyTarget
     readonly canSwitch: boolean
-    readonly canNavigate: boolean
+    readonly openPackage?: PluginTabProps['openPackage']
     readonly isExpanded: boolean
     readonly onToggleExpand?: () => void
     readonly faultCount: number
     readonly error?: { readonly code: LocalDevErrorCode; readonly detail?: string }
     readonly onAction: (request: LocalDevRequest) => void
   }) {
-    const canOpenBundle = status.installed && canNavigate
     const canExpand = status.isAggregate && status.members.length > 0 && onToggleExpand !== undefined
     const membersBodyId = `${idPrefix}-members`
     const isRowBusy = busyTarget?.packageName === status.packageName
@@ -194,18 +223,8 @@ export function apply(ctx: ClientContext): void {
               ) : (
                 <span>{title}</span>
               )}
-              {canOpenBundle && (
-                <Tooltip label={t('openBundleDetails', { name: title })} side="top" portal delayMs={200}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="dsh-atlas-dev-open"
-                    data-atlas-dev-open={status.packageName}
-                    aria-label={t('openBundleDetails', { name: title })}
-                    icon={<OpenDetailsIcon />}
-                    onClick={() => { getPluginNavigation()?.openBundle(status.packageName) }}
-                  />
-                </Tooltip>
+              {status.installed && openPackage && (
+                <OpenBundleButton packageName={status.packageName} title={title} openPackage={openPackage} />
               )}
               {faultCount > 0 && (
                 <Tag tone="warning" className="dsh-atlas-dev-tag" data-atlas-dev-row-faults={status.packageName}>
@@ -294,13 +313,12 @@ export function apply(ctx: ClientContext): void {
     )
   }
 
-  function DevPanelPage({ useRemoteAccess }: PanelProps) {
-    const canList = useRemoteAccess('pluginManager/listBundles')
-    const canInstall = useRemoteAccess('pluginManager/installBundle')
-    const canRemove = useRemoteAccess('pluginManager/removeBundle')
+  function DevPanelContent({ useRemoteAccess, openPackage }: PanelProps) {
+    const canSwitch = useCanSwitch(useRemoteAccess)
+    const canSetBundles = useRemoteAccess('pluginManager/setBundleEnabled')
+    const canSetPlugins = useRemoteAccess('pluginManager/setPluginEnabled')
     const settings = useSyncExternalStore(subscribeForm, formSnapshot, formSnapshot)
     const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
-    useSyncExternalStore(subscribeLocale, localeSnapshot)
 
     const [draft, setDraft] = useState<string>()
     const [saving, setSaving] = useState(false)
@@ -321,7 +339,6 @@ export function apply(ctx: ClientContext): void {
     useEffect(() => subscribeUpdates(() => setTick(n => n + 1)), [])
 
     useEffect(() => {
-      if (!canList) return
       const controller = new AbortController()
       setLoading(true)
       void Promise.all([
@@ -343,19 +360,14 @@ export function apply(ctx: ClientContext): void {
         setLoading(false)
       })
       return () => controller.abort()
-    }, [canList, settings.value?.localWorkspaceDir, tick])
-
-    if (!canList) return <p className="dsh-atlas-dev-status">{t('readDenied')}</p>
+    }, [settings.value?.localWorkspaceDir, tick])
 
     const workspaceDir = draft ?? settings.value?.localWorkspaceDir ?? ''
     const pathValid = workspaceDir.trim() === '' || normalizeWorkspaceDir(workspaceDir) !== undefined
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
-    const canSwitch = canInstall && canRemove
     const sourceBusy = saving || busyTarget !== undefined
     const busy = sourceBusy || collectionsBusy
-    const canOperateCollections = useRemoteAccess('pluginManager/setBundleEnabled')
-      && useRemoteAccess('pluginManager/setPluginEnabled')
 
     async function saveWorkspaceDir() {
       const trimmed = workspaceDir.trim()
@@ -405,7 +417,6 @@ export function apply(ctx: ClientContext): void {
       const info = bundleMeta.get(packageName)
       return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
-    const canNavigate = typeof getPluginNavigation()?.openBundle === 'function'
     const allBundles = overview?.bundles ?? []
     const staleBundles = allBundles.filter(item => item.mode === 'local' && item.overlayStale && item.canSwitchToLocal)
     const expandablePackages = allBundles
@@ -464,12 +475,12 @@ export function apply(ctx: ClientContext): void {
       diagnostics.forTarget({ packageName: status.packageName }).length
 
     return (
-      <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
+      <>
         {diagSnap.records.length > 0 && (
           <RuntimeDiagnosticsList
             records={diagSnap.records}
             t={t}
-            onOpenPackage={canNavigate ? (pkg => { getPluginNavigation()?.openBundle(pkg) }) : undefined}
+            onOpenPackage={openPackage}
             onClear={() => diagnostics.acknowledgeAll()}
           />
         )}
@@ -523,7 +534,7 @@ export function apply(ctx: ClientContext): void {
           t={t}
           resolveText={resolveText}
           bundleMeta={bundleMeta}
-          canOperate={canOperateCollections}
+          canOperate={canSetBundles && canSetPlugins}
           disabled={sourceBusy}
           refreshToken={tick}
           onBusyChange={setCollectionsBusy}
@@ -583,7 +594,7 @@ export function apply(ctx: ClientContext): void {
                 busy={busy}
                 busyTarget={busyTarget}
                 canSwitch={canSwitch}
-                canNavigate={canNavigate}
+                openPackage={openPackage}
                 isExpanded={status.isAggregate && status.members.length > 0 && Boolean(expandedBundles[status.packageName])}
                 onToggleExpand={status.isAggregate && status.members.length > 0 ? () => toggleExpanded(status.packageName) : undefined}
                 faultCount={countBundleFaults(status)}
@@ -593,17 +604,27 @@ export function apply(ctx: ClientContext): void {
             ))}
           </ul>
         )}
-      </div>
+      </>
     )
   }
 
-  function DevPanel(props: PanelProps) {
-    if (props.view !== 'page') return null
+  function DevPanel({ useRemoteAccess, openPackage }: PanelProps) {
+    useSyncExternalStore(subscribeLocale, localeSnapshot)
+    const canList = useRemoteAccess('pluginManager/listBundles')
+    const title = t('devBundleTitle')
     return (
-      <>
+      <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
         <style>{PANEL_CSS}</style>
-        <DevPanelPage {...props} />
-      </>
+        {openPackage && (
+          <div className="dsh-atlas-dev-tab-header">
+            <h2>{title}</h2>
+            <OpenBundleButton packageName={PACKAGE} title={title} openPackage={openPackage} />
+          </div>
+        )}
+        {canList
+          ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} />
+          : <p className="dsh-atlas-dev-status">{t('readDenied')}</p>}
+      </div>
     )
   }
 
@@ -637,13 +658,18 @@ export function apply(ctx: ClientContext): void {
     })
     const panel = ctx.slots.inject(
       CONFIG_SLOT,
-      () => ctx.slots.register({ name: CONFIG_SLOT, key: PACKAGE }, (props: PanelProps) => <DevPanel {...props} />),
+      () => ctx.slots.register({ name: CONFIG_SLOT, key: PACKAGE }, ({ view, useRemoteAccess }: ConfigProps) => (
+        view === 'page' ? <DevPanel useRemoteAccess={useRemoteAccess} /> : null
+      )),
     )
-    const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, () => {
+    const tab = ctx.slots.inject(TAB_SLOT, () => ctx.slots.register({
+      name: TAB_SLOT, id: ENTRY_ID, order: -800, label: () => t('devTab'),
+    }, ({ openPackage, useRemoteAccess }: TabProps) => <DevPanel openPackage={openPackage} useRemoteAccess={useRemoteAccess} />))
+    const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, ({ openPackage }: NavigationProps) => {
       useSyncExternalStore(subscribeLocale, localeSnapshot)
       const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
-      const navigation = getPluginNavigation()
-      if (typeof navigation?.openBundle !== 'function') return null
+      const open = openPackage ?? getBundleOpener()
+      if (!open) return null
       const issueTotal = diagSnap.hardFaultCount + diagSnap.warningCount
       return (
         <>
@@ -653,7 +679,7 @@ export function apply(ctx: ClientContext): void {
               type="button"
               className="dsh-atlas-dev-shortcut"
               data-atlas-dev-shortcut=""
-              onClick={() => navigation.openBundle(PACKAGE)}
+              onClick={() => open(PACKAGE)}
             >
               <img src={devIcon} width={16} height={16} alt="" />
               <span className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
@@ -731,6 +757,7 @@ export function apply(ctx: ClientContext): void {
       detailAction()
       overlayPill()
       shortcut()
+      tab()
       panel()
       formChanged()
       reset()

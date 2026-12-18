@@ -310,6 +310,21 @@ const PANEL_BASE_CSS = `
   container-type: inline-size;
   min-width: 0;
 }
+.dsh-atlas-dev-tab-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.dsh-atlas-dev-tab-header > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
 .dsh-atlas-dev-workspace {
   padding: 2px 0 14px;
   margin-bottom: 14px;

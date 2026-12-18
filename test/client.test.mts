@@ -144,6 +144,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   const locales = new Map<string, Record<string, Record<string, string>>>()
   const opened: string[] = []
   let navigationAvailable = true
+  let currentLanguage = 'zh'
 
   const form = {
     snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } },
@@ -166,9 +167,10 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     remote: { pluginManager: {}, $on: subscribe },
     configForms: { get(id: string) { assert.equal(id, 'dsh-atlas-dev'); return form } },
     locale: {
-      bind: (namespace: string) => (key: string) => locales.get(namespace)?.zh[key],
+      bind: (namespace: string) => (key: string, params?: { name: string }) =>
+        locales.get(namespace)?.[currentLanguage][key].replace('{name}', params?.name ?? ''),
       subscribe: () => () => {},
-      getSnapshot: () => 'zh',
+      getSnapshot: () => currentLanguage,
       register(namespace: string, labels: Record<string, Record<string, string>>) {
         locales.set(namespace, labels)
         return () => locales.delete(namespace)
@@ -176,7 +178,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     },
     slots: {
       inject(slot: string, register: () => () => void) {
-        assert.ok(['plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'shell.overlay'].includes(slot))
+        assert.ok(['plugins.tab', 'plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'shell.overlay'].includes(slot))
         return register()
       },
       registerFactory(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
@@ -192,6 +194,10 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   })
 
   assert.equal(slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')?.name, 'plugins.bundle.config')
+  const tab = slots.get('plugins.tab:dsh-atlas-dev')!
+  assert.equal(tab.options.order, -800)
+  assert.equal(typeof tab.options.label, 'function')
+  const tabLabel = tab.options.label as () => string
   assert.equal(slots.get('plugins.detail.actions:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
   assert.equal(slots.get('plugins.detail.badge:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
   assert.equal(slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
@@ -212,6 +218,9 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal('notInstalled' in labels.en, false)
   assert.equal('sourceLocal' in labels.en, false)
   for (const [language, localized] of Object.entries(labels)) {
+    currentLanguage = language
+    assert.ok(localized.devTab.length > 0, language)
+    assert.equal(tabLabel(), localized.devTab, language)
     assert.deepEqual(Object.keys(localized).sort(), Object.keys(labels.en).sort(), language)
     const { meta } = JSON.parse(readFileSync(new URL(`../locale/${language}.json`, import.meta.url), 'utf8')) as {
       meta: { title: string; description: string; detail: string }
@@ -226,13 +235,31 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }
 
+  currentLanguage = 'en'
+  assert.equal(tabLabel(), 'Dev')
+  currentLanguage = 'zh'
+  assert.equal(tabLabel(), '开发')
+  const tabOpened: string[] = []
+  const openPackage = (name: string) => tabOpened.push(name)
+  navigationAvailable = false
+  const restricted = mountSync(createElement(tab.render as never, { openPackage, useRemoteAccess: () => false }))
+  assert.equal(textContent(restricted.root.findByType('h2')), labels.zh.devBundleTitle)
+  assert.equal(textContent(restricted.root.findByType('p')), labels.zh.readDenied)
+  assert.equal(restricted.root.findAllByType('input').length, 0)
+  const details = restricted.root.findByType('button')
+  assert.equal(details.props['aria-label'], '打开开发模块化改良计划详情页')
+  assert.ok(restricted.root.findByProps({ 'data-test-tooltip-label': details.props['aria-label'] }))
+  assert.equal(details.findByType('svg').props['data-icon'], 'right-up')
+  act(() => details.props.onClick())
+  assert.deepEqual(tabOpened, ['@miorin/dsh-atlas-dev'])
+  act(() => restricted.unmount())
+
   const shortcutId = 'dsh-atlas-dev.manager-shortcut'
   const shortcut = slots.get(shortcutId)
   assert.ok(shortcut)
   assert.equal(shortcut.options.scope, 'root')
   assert.equal(slots.has('plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'), false)
   const renderShortcut = () => createElement(shortcut.render as never)
-  navigationAvailable = false
   const view = mountSync(renderShortcut())
   assert.equal(view.toJSON(), null)
   navigationAvailable = true
@@ -249,6 +276,11 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(button.children[0], icon)
   assert.equal(button.findByProps({ className: 'dsh-atlas-dev-shortcut-open' }).props['aria-hidden'], 'true')
   act(() => button.props.onClick())
+  assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
+  const fromModules: string[] = []
+  act(() => view.update(createElement(shortcut.render as never, { openPackage: (name: string) => fromModules.push(name) })))
+  act(() => view.root.findByType('button').props.onClick())
+  assert.deepEqual(fromModules, ['@miorin/dsh-atlas-dev'])
   assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
   act(() => view.unmount())
 
@@ -546,6 +578,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
   })
 
   const Panel = slots.get('plugins.bundle.config')!
+  const Tab = slots.get('plugins.tab')!
   const DetailAction = slots.get('plugins.detail.actions')!
   const DetailSection = slots.get('plugins.detail.section')!
   const DetailBadge = slots.get('plugins.detail.badge')!
@@ -582,6 +615,27 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
       pageView = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }))
     })
     assert.equal(summaryView!.toJSON(), null)
+    assert.equal(pageView!.root.findAllByType('h2').length, 0)
+
+    // The tab renders the same controls and opens both its own and other details through the tab owner.
+    const fromDev: string[] = []
+    let tabView: ReturnType<typeof create>
+    await act(async () => {
+      tabView = mount(Tab, { useRemoteAccess: () => true, openPackage: (name: string) => fromDev.push(name) })
+    })
+    assert.equal(tabView!.root.findByType('input').props.value, '/repos')
+    assert.ok(tabView!.root.findByProps({ 'data-atlas-dev-collections': '' }))
+    assert.equal(tabView!.root.findAllByType('h2').length, 1)
+    for (const name of ['@miorin/dsh-atlas-dev', '@miorin/dsh-atlas-list']) {
+      tabView!.root.findByProps({ 'data-atlas-dev-open': name }).props.onClick()
+    }
+    assert.deepEqual(fromDev, ['@miorin/dsh-atlas-dev', '@miorin/dsh-atlas-list'])
+    assert.deepEqual(openedBundles, [])
+    await act(async () => {
+      tabView!.update(createElement(Tab as never, { useRemoteAccess: () => false, openPackage: () => {} }))
+    })
+    assert.equal(tabView!.root.findAllByType('input').length, 0)
+    assert.equal(tabView!.root.findAllByProps({ 'data-atlas-dev-collections': '' }).length, 0)
 
     // Panel renders workspace path editor, @miorin/dsh-atlas-atlas, @miorin/dsh-atlas-list, and @miorin/dsh-atlas-session without raw link paths.
     const pageText = textContent(pageView!.root)
@@ -796,7 +850,8 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     const actionCss = readStyle(atlasAction!)
     const detailSectionCss = readStyle(listDetailView!)
 
-    assertSurfaceClassesCovered(pageView!, panelCss, 'DevPanelPage')
+    assertSurfaceClassesCovered(pageView!, panelCss, 'DevPanel')
+    assertSurfaceClassesCovered(tabView!, panelCss, 'DevTab')
     assertSurfaceClassesCovered(badgeView!, badgeCss, 'LocalDevBadge')
     assertSurfaceClassesCovered(atlasAction!, actionCss, 'LocalDevDetailAction')
     assertSurfaceClassesCovered(listDetailView!, detailSectionCss, 'LocalDevDetailSection')
@@ -1151,6 +1206,17 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     const jumpToAggregate = watchedRow.find(n => n.type === 'button' && n.props['data-atlas-dev-fault-open'] === '@miorin/dsh-atlas-list')
     act(() => jumpToAggregate.props.onClick())
     assert.equal(openedBundles.at(-1), '@miorin/dsh-atlas-list')
+
+    const Tab = slots.get('plugins.tab:dsh-atlas-dev')!
+    const diagnosticTargets: string[] = []
+    await act(async () => {
+      views.push(create(createElement(Tab as never, {
+        useRemoteAccess: () => true,
+        openPackage: (name: string) => diagnosticTargets.push(name),
+      })))
+    })
+    views.at(-1)!.root.findByProps({ 'data-atlas-dev-fault-open': '@miorin/dsh-atlas-list' }).props.onClick()
+    assert.deepEqual(diagnosticTargets, ['@miorin/dsh-atlas-list'])
 
     // Unmatched clue ("orphan-widget") displays its raw clue WITHOUT rendering a broken Open Details button
     act(() => {

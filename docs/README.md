@@ -7,6 +7,11 @@
 ## 定位与边界
 
 - `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
+- 「开发」通过 `plugins.tab` 注册，ID 为 `dsh-atlas-dev`，顺序值为 `-800`，保留用户选择的默认页签。
+  该页签与 `plugins.bundle.config` 的 `page` 视图共用 `DevPanel`。
+  只有页签显示本地化的包标题与详情箭头。
+  页签内打开插件包详情时使用宿主传入的 `openPackage`，让返回操作回到来源页签。
+  「模块」页签也将此回调传给 `dsh-atlas-dev.manager-shortcut`，原生详情页上的入口沿用 `pluginNavigation.openBundle`。
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
   启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
   插件集合是独立的用户数据，通过宿主 `storageDomain` 按 profile 保存，不进入 `Config`；停用插件不会主动清空它。
@@ -92,7 +97,7 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
 
 ### 面板交互
 
-- `src/client/collections.tsx` 在 `plugins.bundle.config` 的 page 视图中渲染“插件集合”区域，不注册新 slot。
+- `src/client/collections.tsx` 在共用的开发面板中渲染“插件集合”区域。
   `src/client/collections-api.ts` 复用 `src/client/transport.ts` 的 owner 路由请求。
 - 集合行沿用已安装插件包行的外观：36px 图标框（多个成员时为 2×2 拼图）、名称、`开启数/总数` 计数与编辑按钮，
   点击图标或名称展开成员大纲，每个成员显示状态点与状态文字。

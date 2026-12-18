@@ -9,6 +9,7 @@ import zhMeta from '../../locale/zh.json'
 import type { LocalDevErrorCode } from '../lib/local-dev-types.js'
 
 const en = {
+  devTab: 'Dev',
   devBundleTitle: enMeta.meta.title,
   devBundleDescription: enMeta.meta.description,
   localDevTitle: 'Local development',
@@ -152,6 +153,7 @@ export function localDevErrorKey(code: LocalDevErrorCode): DevLabelKey {
 export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru', Record<DevLabelKey, string>> = {
   en,
   zh: {
+    devTab: '开发',
     devBundleTitle: zhMeta.meta.title,
     devBundleDescription: zhMeta.meta.description,
     localDevTitle: '本地开发',
@@ -286,6 +288,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: '所需插件包：{name}',
   },
   ja: {
+    devTab: '開発',
     devBundleTitle: jaMeta.meta.title,
     devBundleDescription: jaMeta.meta.description,
     localDevTitle: 'ローカル開発',
@@ -420,6 +423,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: '必要なバンドル：{name}',
   },
   de: {
+    devTab: 'Dev',
     devBundleTitle: deMeta.meta.title,
     devBundleDescription: deMeta.meta.description,
     localDevTitle: 'Lokale Entwicklung',
@@ -554,6 +558,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: 'Erforderliches Bundle: {name}',
   },
   es: {
+    devTab: 'Desarrollo',
     devBundleTitle: esMeta.meta.title,
     devBundleDescription: esMeta.meta.description,
     localDevTitle: 'Desarrollo local',
@@ -688,6 +693,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: 'Paquete requerido: {name}',
   },
   fr: {
+    devTab: 'Dév',
     devBundleTitle: frMeta.meta.title,
     devBundleDescription: frMeta.meta.description,
     localDevTitle: 'Développement local',
@@ -822,6 +828,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: 'Lot requis : {name}',
   },
   pt: {
+    devTab: 'Dev',
     devBundleTitle: ptMeta.meta.title,
     devBundleDescription: ptMeta.meta.description,
     localDevTitle: 'Desenvolvimento local',
@@ -956,6 +963,7 @@ export const LABELS: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     collectionPrerequisiteItem: 'Pacote necessário: {name}',
   },
   ru: {
+    devTab: 'Разработка',
     devBundleTitle: ruMeta.meta.title,
     devBundleDescription: ruMeta.meta.description,
     localDevTitle: 'Локальная разработка',
