@@ -1,3 +1,5 @@
+import { SEARCH_FILTER_CSS } from './search-filters.js'
+
 // Inward chevron icon mirrors IconChevronsUpDownOutlineMedium from @deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5.
 // Bundle row and sub-plugin outline patterns align with dsh-atlas-atlas and dsh-aggregate. See THIRD-PARTY-NOTICES.md.
 const TAG_CSS = `
@@ -344,6 +346,51 @@ const PANEL_BASE_CSS = `
 .dsh-atlas-dev-save.dsh-atlas-dev-save {
   height: 32px;
 }
+${SEARCH_FILTER_CSS}
+.dsh-atlas-dev-search {
+  margin: 12px 0;
+  min-width: 0;
+}
+.dsh-atlas-dev-search-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+.dsh-atlas-dev-search-field input { padding-inline-end: 26px; }
+.dsh-atlas-dev-search-field input::-webkit-search-cancel-button { display: none; }
+.dsh-atlas-dev-search-field .dsh-atlas-dev-search-clear {
+  position: absolute;
+  inset-inline-end: 2px;
+  width: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-search-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-atlas-dev-search-options [role=status]:empty { position: absolute; }
+.dsh-atlas-dev-panel .dsh-search-mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-atlas-dev-panel .dsh-search-reason {
+  display: block;
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
 .dsh-atlas-dev-heading-row {
   display: flex;
   align-items: center;
@@ -441,7 +488,7 @@ const PANEL_BASE_CSS = `
   transition: opacity 120ms ease;
 }
 .dsh-atlas-dev-row[data-bundle-state='off'] .dsh-atlas-dev-icon,
-.dsh-atlas-dev-row[data-bundle-state='off'] .dsh-atlas-dev-copy {
+.dsh-atlas-dev-row[data-bundle-state='off']:not([data-search-hit]) .dsh-atlas-dev-copy {
   opacity: 0.56;
 }
 .dsh-atlas-dev-label {
@@ -575,9 +622,9 @@ const PANEL_RESPONSIVE_CSS = `
 // The three-state switch copies the native Switch geometry and tokens; see collection-switch.tsx.
 const COLLECTIONS_CSS = `
 .dsh-atlas-dev-collections {
-  padding: 2px 0 14px;
-  margin-bottom: 14px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
 }
 .dsh-atlas-dev-collection-new.dsh-atlas-dev-collection-new {
   margin-left: auto;

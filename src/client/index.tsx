@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import devIcon from '../../icon.svg'
+import type { BundleMatch } from '../lib/bundle-search.js'
 import {
   ENTRY_ID,
   normalizeWorkspaceDir,
@@ -28,8 +29,10 @@ import {
   type LocalDevOverview,
   type LocalDevRequest,
 } from '../lib/local-dev-types.js'
-import { createDetailStore } from './detail-store.js'
+import { describeMatch } from '../lib/search-match.js'
+import { BundleSearch, useBundleSearch } from './bundle-search.js'
 import { PluginsCollections } from './collections.js'
+import { createDetailStore } from './detail-store.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
@@ -50,6 +53,7 @@ import {
 import { PLUGIN_SWITCH_CSS, usePluginSwitches, type PluginSwitches } from './plugin-switches.js'
 import { registerPluginTab } from './plugin-tab.js'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
+import { marked, MatchReasons, useReasonLabel, type ReasonLabel } from './search-evidence.js'
 import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
@@ -154,6 +158,8 @@ export function apply(ctx: ClientContext): void {
   function BundleDevRow({
     status,
     bundleInfo,
+    hit,
+    reasonLabel,
     switches,
     title,
     idPrefix,
@@ -170,6 +176,8 @@ export function apply(ctx: ClientContext): void {
   }: {
     readonly status: BundleLocalDevStatus
     readonly bundleInfo?: BundleInfo
+    readonly hit?: BundleMatch
+    readonly reasonLabel: ReasonLabel
     readonly switches: PluginSwitches
     readonly title: string
     readonly idPrefix: string
@@ -185,16 +193,26 @@ export function apply(ctx: ClientContext): void {
     readonly onAction: (request: LocalDevRequest) => void
   }) {
     const canExpand = status.isAggregate && status.members.length > 0 && onToggleExpand !== undefined
+    // A heading-only keyword match can still expand the entire bundle.
+    const fullMemberList = !hit || hit.members.size === status.members.length || (canExpand && !hit.members.size)
     const membersBodyId = `${idPrefix}-members`
     const isRowBusy = busyTarget?.packageName === status.packageName
     const isBundleBusy = isRowBusy && busyTarget?.memberName === undefined
     const busyMemberName = isRowBusy ? busyTarget?.memberName : undefined
     const toggle = switches.bundle(bundleInfo, title)
+    const match = hit && describeMatch(hit.heading, title)
+    const heading = (
+      <>
+        <span>{marked(title, match?.title)}</span>
+        {status.isAggregate && status.members.length > 0 && <CountPill status={status} />}
+      </>
+    )
 
     return (
       <li
         className="dsh-atlas-dev-row"
         data-atlas-dev-bundle={status.packageName}
+        data-search-hit={hit ? '' : undefined}
         data-local-dev-mode={status.mode}
         data-bundle-state={status.enabled ? 'on' : 'off'}
       >
@@ -216,12 +234,9 @@ export function apply(ctx: ClientContext): void {
                   onClick={onToggleExpand}
                 >
                   <ChevronArrow className="dsh-atlas-dev-chevron" />
-                  <span>{title}</span>
-                  <CountPill status={status} />
+                  {heading}
                 </button>
-              ) : (
-                <span>{title}</span>
-              )}
+              ) : heading}
               {status.installed && openPackage && (
                 <OpenBundleButton packageName={status.packageName} title={title} openPackage={openPackage} />
               )}
@@ -231,6 +246,7 @@ export function apply(ctx: ClientContext): void {
                 </Tag>
               )}
             </div>
+            {match && <MatchReasons reasons={match.reasons} label={reasonLabel} />}
             {!status.enabled && toggle == null && (
               <p className="dsh-atlas-dev-status">{t('disabled')}</p>
             )}
@@ -262,7 +278,7 @@ export function apply(ctx: ClientContext): void {
 
           <div className="dsh-atlas-dev-control">
             {isBundleBusy && <StateDot state="ongoing" size={14} />}
-            {status.mode === 'local' && status.canSwitchToLocal && (
+            {status.mode === 'local' && status.canSwitchToLocal && fullMemberList && (
               <Button
                 variant="outline"
                 size="sm"
@@ -298,6 +314,8 @@ export function apply(ctx: ClientContext): void {
             <MemberLocalDevList
               status={status}
               bundleInfo={bundleInfo}
+              hits={hit?.members}
+              reasonLabel={reasonLabel}
               switches={switches}
               resolveText={resolveText}
               busy={busy}
@@ -335,7 +353,6 @@ export function apply(ctx: ClientContext): void {
     const [busyTarget, setBusyTarget] = useState<BusyTarget>()
     const [collectionsBusy, setCollectionsBusy] = useState(false)
     const [switchError, setSwitchError] = useState<{ readonly packageName: string; readonly code: LocalDevErrorCode; readonly detail?: string }>()
-    const [expandedBundles, setExpandedBundles] = useState<Readonly<Record<string, true>>>({})
     const [tick, setTick] = useState(0)
     const pathId = useId()
     const listId = useId()
@@ -436,12 +453,11 @@ export function apply(ctx: ClientContext): void {
       const info = bundleMeta.get(packageName)
       return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
-    const allBundles = overview?.bundles ?? []
-    const staleBundles = allBundles.filter(item => item.mode === 'local' && item.overlayStale && item.canSwitchToLocal)
-    const expandablePackages = allBundles
-      .filter(item => item.isAggregate && item.members.length > 0)
-      .map(item => item.packageName)
-    const allExpanded = expandablePackages.length > 0 && expandablePackages.every(pkg => Boolean(expandedBundles[pkg]))
+    const search = useBundleSearch(overview?.bundles, bundleMeta, canListPlugins ? plugins : undefined)
+    const { result, visible, expandable, allExpanded } = search
+    const reasonLabel = useReasonLabel(localeSnapshot().active, t)
+    // A batch rebuild changes every source in a package, including members outside a search.
+    const staleBundles = result ? [] : visible.filter(item => item.mode === 'local' && item.overlayStale && item.canSwitchToLocal)
 
     async function rebuildAllStale() {
       if (busy || !canSwitch || staleBundles.length === 0) return
@@ -465,26 +481,6 @@ export function apply(ctx: ClientContext): void {
       }
     }
 
-    const toggleExpanded = (packageName: string) => {
-      setExpandedBundles(prev => {
-        const next = { ...prev }
-        if (next[packageName]) delete next[packageName]
-        else next[packageName] = true
-        return next
-      })
-    }
-
-    const toggleExpandAll = () => {
-      if (expandablePackages.length === 0) return
-      if (allExpanded) {
-        setExpandedBundles({})
-        return
-      }
-      const next: Record<string, true> = {}
-      for (const pkg of expandablePackages) next[pkg] = true
-      setExpandedBundles(next)
-    }
-
     const showWorkspaceHelp = !pathValid
       || Boolean(overview?.workspaceDirIssue)
       || workspaceDir.trim() === ''
@@ -492,6 +488,15 @@ export function apply(ctx: ClientContext): void {
 
     const countBundleFaults = (status: BundleLocalDevStatus): number =>
       diagnostics.forTarget({ packageName: status.packageName }).length
+
+    const inventoryRetry = inventoryFailed && (
+      <div role="alert" className="dsh-atlas-dev-collections-note">
+        <span className="dsh-atlas-dev-status" data-error="">{managerText('refreshError')}</span>
+        <Button variant="outline" size="sm" data-atlas-dev-inventory-retry="" disabled={busy} onClick={() => emitUpdate()}>
+          {t('retry')}
+        </Button>
+      </div>
+    )
 
     return (
       <>
@@ -550,27 +555,21 @@ export function apply(ctx: ClientContext): void {
           {saveFailed && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t('localDevApplyFailed')}</p>}
         </section>
 
-        <PluginsCollections
-          t={t}
-          resolveText={resolveText}
-          bundleMeta={bundleMeta}
-          switches={switches}
-          inventoryRetry={inventoryFailed && <div role="alert" className="dsh-atlas-dev-collections-note">
-            <span className="dsh-atlas-dev-status" data-error="">{managerText('refreshError')}</span>
-            <Button variant="outline" size="sm" data-atlas-dev-inventory-retry="" disabled={busy} onClick={() => emitUpdate()}>
-              {t('retry')}
-            </Button>
-          </div>}
-          canOperate={canSetBundles && canSetPlugins}
-          disabled={sourceBusy || switches.busy}
-          refreshToken={tick}
-          onBusyChange={setCollectionsBusy}
-          onChanged={emitUpdate}
-        />
+        {!!overview?.bundles.length && <BundleSearch search={search} t={t} />}
+        {inventoryRetry}
+        {result && busyTarget && !result.matches.has(busyTarget.packageName) && (
+          <p className="dsh-atlas-dev-status" role="status">{resolveTitle(busyTarget.packageName)} · {t('localDevWorking')}</p>
+        )}
+        {result && switchError && !result.matches.has(switchError.packageName) && (
+          <p className="dsh-atlas-dev-status" role="alert" data-error="">
+            {resolveTitle(switchError.packageName)} · {t(localDevErrorKey(switchError.code))}
+            {switchError.detail ? ` (${switchError.detail})` : ''}
+          </p>
+        )}
 
         <div className="dsh-atlas-dev-heading-row">
           <h4 className="dsh-atlas-dev-heading" id={listId}>{t('installedBundles')}</h4>
-          {expandablePackages.length > 0 && (
+          {expandable.length > 0 && (
             <Tooltip label={t(allExpanded ? 'collapseAll' : 'expandAll')} side="right" portal delayMs={300} focusDelayMs={300}>
               <Button
                 variant="ghost"
@@ -579,7 +578,7 @@ export function apply(ctx: ClientContext): void {
                 data-atlas-dev-expand-all=""
                 aria-label={t(allExpanded ? 'collapseAll' : 'expandAll')}
                 icon={<ExpandAllIcon expanded={allExpanded} />}
-                onClick={toggleExpandAll}
+                onClick={search.toggleAll}
               />
             </Tooltip>
           )}
@@ -606,15 +605,17 @@ export function apply(ctx: ClientContext): void {
               {t('retry')}
             </Button>
           </div>
-        ) : allBundles.length === 0 ? (
+        ) : !overview?.bundles.length ? (
           <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
         ) : (
           <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
-            {allBundles.map((status, index) => (
+            {visible.map((status, index) => (
               <BundleDevRow
                 key={status.packageName}
                 status={status}
                 bundleInfo={bundleMeta.get(status.packageName)}
+                hit={result?.matches.get(status.packageName)}
+                reasonLabel={reasonLabel}
                 switches={switches}
                 title={resolveTitle(status.packageName)}
                 idPrefix={`${listId}-b-${index}`}
@@ -623,8 +624,8 @@ export function apply(ctx: ClientContext): void {
                 busyTarget={busyTarget}
                 canSwitch={canSwitch}
                 openPackage={openPackage}
-                isExpanded={status.isAggregate && status.members.length > 0 && Boolean(expandedBundles[status.packageName])}
-                onToggleExpand={status.isAggregate && status.members.length > 0 ? () => toggleExpanded(status.packageName) : undefined}
+                isExpanded={search.expanded(status.packageName)}
+                onToggleExpand={expandable.includes(status.packageName) ? () => search.toggle(status.packageName) : undefined}
                 faultCount={countBundleFaults(status)}
                 error={switchError?.packageName === status.packageName ? switchError : undefined}
                 onAction={req => { void runAction(req) }}
@@ -632,6 +633,18 @@ export function apply(ctx: ClientContext): void {
             ))}
           </ul>
         )}
+        <PluginsCollections
+          t={t}
+          resolveText={resolveText}
+          bundleMeta={bundleMeta}
+          switches={switches}
+          inventoryRetry={inventoryRetry}
+          canOperate={canSetBundles && canSetPlugins}
+          disabled={sourceBusy || switches.busy}
+          refreshToken={tick}
+          onBusyChange={setCollectionsBusy}
+          onChanged={emitUpdate}
+        />
       </>
     )
   }

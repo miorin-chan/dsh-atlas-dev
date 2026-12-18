@@ -23,11 +23,17 @@ For local aggregate bundles, use the member list or the top of a sub-plugin deta
 to switch individual sub-plugins between local checkouts and bundled npm dependencies via managed overlays
 under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
 
+Use the search box below the workspace path to find installed bundles and sub-plugins by name, feature, package or ID.
+Choose **Enabled** or **Disabled** to narrow the results.
+Bundles expand to show matching sub-plugins. Press **Esc** in the search box to clear the text.
+Choose **All** with an empty query to restore the previous list and show the batch rebuild button again
+if any snapshots are stale.
+
 Use the switch beside a bundle or plugin in the installed list or an expanded collection to turn it on or off.
 Enable the bundle first to switch one of its plugins.
 These switches work with both npm and local sources.
 
-In **Plugin collections → New collection**, search by name or ID.
+At the bottom of the panel, **Plugin collections → New collection** has its own search by name or ID.
 Click a name to add or remove a member. Use the arrow to see individual plugins.
 The editor excludes bundles hidden by DSH and their components.
 Existing collections keep those members read-only and skip them when switching on or off.

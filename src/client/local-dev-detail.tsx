@@ -15,12 +15,14 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { memberRows, type MemberMatch } from '../lib/bundle-search.js'
 import {
   PACKAGE,
   type BundleLocalDevStatus,
   type MemberLocalStatus,
   type SourceMode,
 } from '../lib/local-dev-types.js'
+import { describeMatch } from '../lib/search-match.js'
 import type { DetailStore, SwitchRequest } from './detail-store.js'
 import { localDevErrorKey } from './labels.js'
 import type { PluginSwitches } from './plugin-switches.js'
@@ -30,6 +32,7 @@ import type {
   SlotFaultKind,
   SlotFaultRecord,
 } from './runtime-diagnostics.js'
+import { marked, MatchReasons, type ReasonLabel } from './search-evidence.js'
 import { ACTION_CSS, BADGE_CSS, DETAIL_SECTION_CSS, OVERLAY_PILL_CSS } from './styles.js'
 
 export type TranslateFn = PropsLocale<'dsh-atlas-dev'>['t']
@@ -264,14 +267,16 @@ function resolveMemberDisplay(
   bundleInfo: BundleInfo | undefined,
   memberName: string,
   resolveText?: ResolveTextFn,
-): { readonly title: string; readonly icon?: string; readonly rowId?: string } {
-  const rows = bundleInfo?.rows.filter(row => packageNameOf(row.moduleName) === memberName) ?? []
-  const titledRow = rows.find(row => resolveDisplayText(row.meta?.title, resolveText) !== undefined) ?? rows[0]
-  const iconRow = rows.find(row => typeof row.meta?.icon === 'string' && row.meta.icon !== '')
+  matchedRow?: MemberMatch['row'],
+) {
+  const rows = memberRows(bundleInfo, memberName)
+  const titledRow = matchedRow ?? rows.find(row => resolveDisplayText(row.meta?.title, resolveText))
+  const iconRow = matchedRow ?? rows.find(row => row.meta?.icon)
   return {
     title: resolveDisplayText(titledRow?.meta?.title, resolveText) ?? memberName,
     // One source checkout can provide several independent patch rows.
     rowId: rows.length === 1 ? rows[0].rowId : undefined,
+    matchedId: rows.length > 1 ? matchedRow?.rowId : undefined,
     ...(typeof iconRow?.meta?.icon === 'string' && iconRow.meta.icon !== '' ? { icon: iconRow.meta.icon } : {}),
   }
 }
@@ -422,6 +427,8 @@ export function SourceSegmentedControl({
 export function MemberLocalDevList({
   status,
   bundleInfo,
+  hits,
+  reasonLabel,
   switches,
   resolveText,
   busy,
@@ -434,6 +441,8 @@ export function MemberLocalDevList({
 }: {
   readonly status: BundleLocalDevStatus
   readonly bundleInfo?: BundleInfo
+  readonly hits?: ReadonlyMap<string, MemberMatch>
+  readonly reasonLabel?: ReasonLabel
   readonly switches?: PluginSwitches
   readonly resolveText?: ResolveTextFn
   readonly busy: boolean
@@ -449,7 +458,10 @@ export function MemberLocalDevList({
     <>
       <ul className="dsh-atlas-dev-member-list">
         {status.members.map((member, index) => {
-          const display = resolveMemberDisplay(bundleInfo, member.name, resolveText)
+          const hit = hits?.get(member.name)
+          if (hits?.size && !hit) return null
+          const display = resolveMemberDisplay(bundleInfo, member.name, resolveText, hit?.row)
+          const match = hit && describeMatch(hit, display.title, display.matchedId)
           const toggle = display.rowId && member.name !== PACKAGE ? switches?.row(bundleInfo, display.rowId, display.title) : null
           const memberFaults = diagnostics
             ? diagnostics.forTarget({ packageName: status.packageName, memberName: member.name })
@@ -469,7 +481,7 @@ export function MemberLocalDevList({
                 </span>
                 <div className="dsh-atlas-dev-member-copy">
                   <div className="dsh-atlas-dev-member-title">
-                    <span>{display.title}</span>
+                    <span>{marked(display.title, match?.title)}</span>
                     {memberFaults.length > 0 && (
                       <>
                         {' '}
@@ -479,6 +491,8 @@ export function MemberLocalDevList({
                       </>
                     )}
                   </div>
+                  {display.matchedId && <span className="dsh-search-reason">{marked(display.matchedId, match?.description)}</span>}
+                  {match && reasonLabel && <MatchReasons reasons={match.reasons} label={reasonLabel} />}
                   {!member.available && (
                     <p className="dsh-atlas-dev-status" title={member.issue}>
                       {t('memberUnavailable')}

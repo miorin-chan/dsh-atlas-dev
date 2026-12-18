@@ -1270,7 +1270,6 @@ export function PluginsCollections({
         )}
       </div>
 
-      {!editor && inventoryRetry}
       {snapshot === undefined && loading && (
         <p className="dsh-atlas-dev-status" role="status">{t('collectionLoading')}</p>
       )}
