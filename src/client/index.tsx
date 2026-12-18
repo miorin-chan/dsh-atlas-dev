@@ -47,13 +47,13 @@ import {
   RuntimeDiagnosticsPill,
   SourceSegmentedControl,
 } from './local-dev-detail.js'
+import { registerPluginTab } from './plugin-tab.js'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
 import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
 const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
 const CONFIG_SLOT = 'plugins.bundle.config'
-const TAB_SLOT = 'plugins.tab'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
 const DETAIL_SECTION_SLOT = 'plugins.detail.section'
@@ -69,19 +69,13 @@ type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get
   configForms: Context['configForms']
 }
 type ConfigProps = Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess' | 'view'>
-type TabProps = Pick<PropsRuntime<typeof TAB_SLOT>, 'useRemoteAccess' | 'openPackage'>
 type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage'>>
 type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps
 type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
-// Contract from @deepseek-ai/dsh-client-ui-layout@0.2.2-rc.5 (`src/client/index.ts:107`).
-// Re-verify if upstream changes `shell.overlay` cardinality or scope.
 declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface SlotMap {
-    'shell.overlay': { kind: 'list'; scope: 'root' }
-  }
   interface SlotFactoryMap {
     'dsh-atlas-dev.manager-shortcut': { scope: 'root' }
   }
@@ -611,16 +605,9 @@ export function apply(ctx: ClientContext): void {
   function DevPanel({ useRemoteAccess, openPackage }: PanelProps) {
     useSyncExternalStore(subscribeLocale, localeSnapshot)
     const canList = useRemoteAccess('pluginManager/listBundles')
-    const title = t('devBundleTitle')
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
         <style>{PANEL_CSS}</style>
-        {openPackage && (
-          <div className="dsh-atlas-dev-tab-header">
-            <h2>{title}</h2>
-            <OpenBundleButton packageName={PACKAGE} title={title} openPackage={openPackage} />
-          </div>
-        )}
         {canList
           ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} />
           : <p className="dsh-atlas-dev-status">{t('readDenied')}</p>}
@@ -629,6 +616,7 @@ export function apply(ctx: ClientContext): void {
   }
 
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
+  registerPluginTab(ctx, { id: ENTRY_ID, label: () => t('devTab'), title: () => t('devBundleTitle'), Panel: DevPanel })
   ctx.effect(() => {
     const stopDiagnostics = diagnostics.start()
     const syncBundlesCatalog = () => {
@@ -662,9 +650,6 @@ export function apply(ctx: ClientContext): void {
         view === 'page' ? <DevPanel useRemoteAccess={useRemoteAccess} /> : null
       )),
     )
-    const tab = ctx.slots.inject(TAB_SLOT, () => ctx.slots.register({
-      name: TAB_SLOT, id: ENTRY_ID, order: -800, label: () => t('devTab'),
-    }, ({ openPackage, useRemoteAccess }: TabProps) => <DevPanel openPackage={openPackage} useRemoteAccess={useRemoteAccess} />))
     const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, ({ openPackage }: NavigationProps) => {
       useSyncExternalStore(subscribeLocale, localeSnapshot)
       const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
@@ -757,7 +742,6 @@ export function apply(ctx: ClientContext): void {
       detailAction()
       overlayPill()
       shortcut()
-      tab()
       panel()
       formChanged()
       reset()

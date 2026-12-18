@@ -8,8 +8,11 @@
 
 - `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
 - 「开发」通过 `plugins.tab` 注册，ID 为 `dsh-atlas-dev`，顺序值为 `-800`，保留用户选择的默认页签。
+  插件自带[页签排序适配](../src/client/tab-order.tsx)，与搜索、模块插件共用 `shell.overlay` 的一个位置。
+  单独启用时，「开发」仍排在「已安装」之前。
   该页签与 `plugins.bundle.config` 的 `page` 视图共用 `DevPanel`。
-  只有页签显示本地化的包标题与详情箭头。
+  [通用页签组件](../src/client/plugin-tab.tsx)负责注册页签和渲染纯文字标题。
+  插件自身的详情入口保留在「已安装」。
   页签内打开插件包详情时使用宿主传入的 `openPackage`，让返回操作回到来源页签。
   「模块」页签也将此回调传给 `dsh-atlas-dev.manager-shortcut`，原生详情页上的入口沿用 `pluginNavigation.openBundle`。
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
@@ -145,6 +148,7 @@ npm run check
 ```
 
 从工作区根目录运行 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`。
+跨插件页签回归运行 `node tools/dsh-web-drive/verify-plugin-tabs.mts`，所需插件见工作区的 Web 驱动说明。
 集合逻辑的测试在 `test/collection-service.test.mts`、`test/collection-host.test.mts` 与 `test/client.test.mts`。
 开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。
 

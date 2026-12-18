@@ -11,10 +11,11 @@ Because `@miorin/dsh-atlas-dev` stays outside every Atlas aggregate bundle, it p
 and can switch `@miorin/dsh-atlas-atlas` as well as other aggregate or standalone profile bundles.
 
 Open **Plugins → Dev** to manage sources, plugin collections and runtime diagnostics.
-The arrow next to **Development Modular Improvement Plan** opens the plugin's detail page with the same controls.
-Use Back to return to **Dev**. Enabling this plugin keeps your default tab unchanged.
-You can also open the detail page from **Installed** or the shortcut beside the bundle list heading
-on the **Modules** tab or the **Atlas Modular Improvement Plan** detail page.
+Enabling this plugin keeps your default tab unchanged.
+Open another bundle's details and use Back to return to **Dev**.
+The same controls remain available on the plugin's detail page.
+Open it from **Installed** or the shortcut beside the bundle list heading on the **Modules** tab
+or the **Atlas Modular Improvement Plan** detail page.
 
 Save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
 and use **npm / Local** in this panel or at the top of any manageable plugin detail page.

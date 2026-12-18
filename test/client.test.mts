@@ -196,6 +196,7 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')?.name, 'plugins.bundle.config')
   const tab = slots.get('plugins.tab:dsh-atlas-dev')!
   assert.equal(tab.options.order, -800)
+  assert.equal(slots.get('shell.overlay:miorin.plugin-tab-order')?.options.priority, -800)
   assert.equal(typeof tab.options.label, 'function')
   const tabLabel = tab.options.label as () => string
   assert.equal(slots.get('plugins.detail.actions:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
@@ -239,19 +240,12 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(tabLabel(), 'Dev')
   currentLanguage = 'zh'
   assert.equal(tabLabel(), '开发')
-  const tabOpened: string[] = []
-  const openPackage = (name: string) => tabOpened.push(name)
   navigationAvailable = false
-  const restricted = mountSync(createElement(tab.render as never, { openPackage, useRemoteAccess: () => false }))
+  const restricted = mountSync(createElement(tab.render as never, { openPackage: assert.fail, useRemoteAccess: () => false }))
   assert.equal(textContent(restricted.root.findByType('h2')), labels.zh.devBundleTitle)
   assert.equal(textContent(restricted.root.findByType('p')), labels.zh.readDenied)
   assert.equal(restricted.root.findAllByType('input').length, 0)
-  const details = restricted.root.findByType('button')
-  assert.equal(details.props['aria-label'], '打开开发模块化改良计划详情页')
-  assert.ok(restricted.root.findByProps({ 'data-test-tooltip-label': details.props['aria-label'] }))
-  assert.equal(details.findByType('svg').props['data-icon'], 'right-up')
-  act(() => details.props.onClick())
-  assert.deepEqual(tabOpened, ['@miorin/dsh-atlas-dev'])
+  assert.equal(restricted.root.findAllByType('button').length, 0)
   act(() => restricted.unmount())
 
   const shortcutId = 'dsh-atlas-dev.manager-shortcut'
@@ -617,7 +611,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(summaryView!.toJSON(), null)
     assert.equal(pageView!.root.findAllByType('h2').length, 0)
 
-    // The tab renders the same controls and opens both its own and other details through the tab owner.
+    // Only other packages need a detail shortcut from this tab.
     const fromDev: string[] = []
     let tabView: ReturnType<typeof create>
     await act(async () => {
@@ -626,10 +620,9 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(tabView!.root.findByType('input').props.value, '/repos')
     assert.ok(tabView!.root.findByProps({ 'data-atlas-dev-collections': '' }))
     assert.equal(tabView!.root.findAllByType('h2').length, 1)
-    for (const name of ['@miorin/dsh-atlas-dev', '@miorin/dsh-atlas-list']) {
-      tabView!.root.findByProps({ 'data-atlas-dev-open': name }).props.onClick()
-    }
-    assert.deepEqual(fromDev, ['@miorin/dsh-atlas-dev', '@miorin/dsh-atlas-list'])
+    assert.equal(tabView!.root.findAllByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-dev' }).length, 0)
+    tabView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-list' }).props.onClick()
+    assert.deepEqual(fromDev, ['@miorin/dsh-atlas-list'])
     assert.deepEqual(openedBundles, [])
     await act(async () => {
       tabView!.update(createElement(Tab as never, { useRemoteAccess: () => false, openPackage: () => {} }))
