@@ -1878,6 +1878,38 @@ test('Dev searches installed bundles and members locally, keeping folds and coll
   }
 })
 
+test('collection mosaics keep four cells and use native plugin artwork for empty, missing or failed images', async () => {
+  const icons = ['a', 'b', 'c', 'd', 'e', 'a', undefined]
+  const bundles = icons.map((icon, i) => ({ name: `plugin-${i}`, meta: { icon }, rows: [] }))
+  const groups = [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [0, 1, 2, 3, 4], [0, 5, 6, 2]]
+  const collections = groups.map((group, i) => ({
+    id: `group-${i}`, name: `Group ${i}`, revision: 1, createdAt: 1,
+    state: group.length ? 'on' : 'empty', onCount: group.length, offCount: 0, unavailableCount: 0, blockedCount: 0,
+    members: group.map(index => ({ target: { kind: 'bundle', packageName: bundles[index].name }, status: 'on' })),
+  }))
+  const { view, close } = await mountCollectionsPanel(bundles, () => ({ available: true, collections, catalog: [] }))
+  try {
+    const row = (i: number) => view.root.findByProps({ 'data-atlas-dev-collection': `group-${i}` })
+    const cells = (i: number) => row(i).findAllByProps({ className: 'dsh-atlas-dev-mosaic-cell' }).map(cell => {
+      const image = cell.find(node => node.type === 'img' || node.type === 'svg')
+      assert.equal(image.props.width ?? image.props.size, 13)
+      return image.props.src ?? image.props['data-artwork']
+    })
+    for (let count = 0; count <= 5; count++) {
+      assert.deepEqual(cells(count), Array.from({ length: 4 }, (_, i) => i < count ? icons[i] : 'default'))
+    }
+    assert.deepEqual(cells(6), ['a', 'default', 'c', 'default'])
+    const single = row(1)
+    assert.equal(textContent(single.findByProps({ className: 'dsh-atlas-dev-count' })), '1/1')
+    await act(async () => { single.findByType('img').props.onError() })
+    assert.deepEqual(cells(1), Array(4).fill('default'))
+    await act(async () => { single.findByProps({ className: 'dsh-atlas-dev-icon dsh-atlas-dev-icon-btn' }).props.onClick() })
+    assert.equal(single.findAllByProps({ 'data-atlas-dev-collection-member': 'bundle:plugin-0' }).length, 1)
+  } finally {
+    close()
+  }
+})
+
 test('three-state collection switch follows clicks, drags and keys, stays focusable while pending, and lists unfinished results', async () => {
   const MIXED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
   const PAIR = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'

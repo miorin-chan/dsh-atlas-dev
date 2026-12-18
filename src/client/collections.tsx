@@ -182,7 +182,8 @@ function operationIssues(operation: CollectionOperation): readonly CollectionOpe
 }
 
 function Artwork({ src, size, member }: { readonly src?: string; readonly size: number; readonly member?: boolean }) {
-  if (src !== undefined) return <img src={src} width={size} height={size} alt="" />
+  const [failed, setFailed] = useState<string>()
+  if (src && src !== failed) return <img src={src} width={size} height={size} alt="" onError={() => setFailed(src)} />
   return member ? <PluginArtworkSubagent size={size} /> : <PluginArtworkDefault size={size} />
 }
 
@@ -190,10 +191,7 @@ function TargetId({ shown }: { readonly shown: TargetDisplay }) {
   return shown.title === shown.id ? null : <bdi className="dsh-atlas-dev-target-id" dir="ltr">{shown.id}</bdi>
 }
 
-/**
- * The row's leading frame: one member shows its artwork like a bundle row, several show a 2×2 mosaic
- * of their distinct artwork, so a collection reads as a folder of the plugins it switches.
- */
+/** Keep a 2×2 grid even for a single member. Artwork supplies DSH's default for unfilled cells. */
 function CollectionMosaic({
   collection,
   display,
@@ -204,24 +202,19 @@ function CollectionMosaic({
   readonly onPress?: () => void
 }) {
   const icons: Array<string | undefined> = []
-  const seen = new Set<string>()
   for (const member of collection.members) {
     const icon = display(member.target).icon
-    const key = icon ?? `fallback:${targetKey(member.target)}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (icon && icons.includes(icon)) continue
     icons.push(icon)
     if (icons.length === 4) break
   }
-  const content = icons.length <= 1
-    ? <Artwork src={icons[0]} size={24} />
-    : (
-      <span className="dsh-atlas-dev-mosaic">
-        {icons.map((icon, index) => (
-          <span key={index} className="dsh-atlas-dev-mosaic-cell"><Artwork src={icon} size={13} /></span>
-        ))}
-      </span>
-    )
+  const content = (
+    <span className="dsh-atlas-dev-mosaic">
+      {Array.from({ length: 4 }, (_, index) => (
+        <span key={index} className="dsh-atlas-dev-mosaic-cell"><Artwork src={icons[index]} size={13} /></span>
+      ))}
+    </span>
+  )
   if (onPress === undefined) {
     return <span className="dsh-atlas-dev-icon" aria-hidden="true">{content}</span>
   }
