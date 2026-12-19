@@ -233,8 +233,8 @@ export function apply(ctx: ClientContext): void {
                   aria-controls={membersBodyId}
                   onClick={onToggleExpand}
                 >
-                  <ChevronArrow className="dsh-atlas-dev-chevron" />
                   {heading}
+                  <ChevronArrow className="dsh-atlas-dev-chevron" />
                 </button>
               ) : heading}
               {status.installed && openPackage && (

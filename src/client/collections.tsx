@@ -424,7 +424,6 @@ function CollectionRow({
               aria-controls={bodyId}
               onClick={onToggleExpanded}
             >
-              <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
               <span className="dsh-atlas-dev-collection-name">{collection.name}</span>
               {total > 0 && (
                 <span
@@ -435,6 +434,7 @@ function CollectionRow({
                   {collection.onCount}/{total}
                 </span>
               )}
+              <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
             </button>
             <Tooltip label={t('collectionEditLabel', { name: collection.name })} side="top" portal delayMs={200}>
               <Button
