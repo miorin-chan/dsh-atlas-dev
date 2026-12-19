@@ -60,11 +60,11 @@ Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls 
 ## Screenshots
 
 In **Development Modular Improvement Plan**, the **Mobile Modular Improvement Plan** is linked locally
-while its two members use npm.
+while its three members use npm.
 The screenshots show the Chinese UI.
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png">
-<img width="798" alt="Locally linked Mobile Modular Improvement Plan with two members sourced from npm"
+<img width="800" alt="Locally linked Mobile Modular Improvement Plan with three members sourced from npm"
 src="docs/assets/screenshots/main-light.png"> </picture>
 
 [Selecting and switching collection members](docs/assets/screenshots/collection-switches.png)
