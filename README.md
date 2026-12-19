@@ -63,9 +63,9 @@ In **Development Modular Improvement Plan**, the **Mobile Modular Improvement Pl
 while its two members use npm.
 The screenshots show the Chinese UI.
 
-![Locally linked Mobile Modular Improvement Plan with two members sourced from npm](docs/assets/screenshots/main-light.png)
-
-[Main view in dark mode](docs/assets/screenshots/main-dark.png)
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png">
+<img width="798" alt="Locally linked Mobile Modular Improvement Plan with two members sourced from npm"
+src="docs/assets/screenshots/main-light.png"> </picture>
 
 [Selecting and switching collection members](docs/assets/screenshots/collection-switches.png)
 · [Selected members only](docs/assets/screenshots/collection-switches-selected.png) ·

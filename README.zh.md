@@ -47,9 +47,8 @@
 
 在「开发模块化改良计划」中，「移动端模块化改良计划」来自本地，两个成员插件来自 npm。
 
-![移动端模块化改良计划来自本地、两个成员插件来自 npm 的来源列表](docs/assets/screenshots/main-light.png)
-
-[深色模式主图](docs/assets/screenshots/main-dark.png)
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
+width="798" alt="移动端模块化改良计划来自本地、两个成员插件来自 npm 的来源列表" src="docs/assets/screenshots/main-light.png"> </picture>
 
 [选择与启停集合成员](docs/assets/screenshots/collection-switches.png) ·
 [只看已选](docs/assets/screenshots/collection-switches-selected.png) ·
