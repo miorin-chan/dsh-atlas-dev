@@ -24,10 +24,8 @@ async function directLinks(modules: string): Promise<string[]> {
   return links
 }
 
-async function manifest(root: string, name: string): Promise<Record<string, unknown>> {
-  const data = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  if (data?.name !== name) throw new Error(`Unexpected package at ${root}`)
-  return data
+async function manifest(root: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 }
 
 async function memberRoots(profile: string, workspace: string, links: Map<string, string>, warn: Warn) {
@@ -37,7 +35,10 @@ async function memberRoots(profile: string, workspace: string, links: Map<string
     if (!isPackageName(name)) continue
     if (root !== join(workspace, packageBasename(name)) && !await isManagedOverlayDir(profile, name, root)) continue
     try {
-      const aggregate = parseAggregateMetadata(await manifest(root, name), name)
+      // A profile alias can already cover a member without naming an aggregate.
+      const data = await manifest(root)
+      if (data?.name !== name) continue
+      const aggregate = parseAggregateMetadata(data, name)
       for (const member of aggregate?.plugins ?? []) {
         const link = join(root, 'node_modules', member)
         if (!(await lstat(link).catch(() => undefined))?.isSymbolicLink()) continue
@@ -45,7 +46,7 @@ async function memberRoots(profile: string, workspace: string, links: Map<string
         if (!target || dirname(target) !== workspace || covered.some(parent => isInside(parent, target))) continue
         if (await realpath(join(workspace, packageBasename(member))).catch(() => undefined) !== target) continue
         try {
-          await manifest(target, member)
+          if ((await manifest(target))?.name !== member) throw new Error(`Unexpected package at ${target}`)
           wanted.add(target)
         } catch (error) {
           warn(`${member}: ${String(error)}`)

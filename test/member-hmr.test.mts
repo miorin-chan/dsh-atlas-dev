@@ -61,7 +61,7 @@ test('mixed overlay covers only declared workspace members, survives startup and
 
 test('a direct profile link takes priority and remains untouched when Atlas is disabled', async t => {
   const f = await setup(t)
-  const direct = join(f.modules, 'existing')
+  const direct = join(f.modules, 'one')
   link(f.local, direct)
   const tracker = trackMemberLinks(f.profile, () => f.workspace, f.warn)
   await tracker.refresh()
@@ -74,6 +74,7 @@ test('a direct profile link takes priority and remains untouched when Atlas is d
   assert.deepEqual(f.aliases(), [])
   await tracker.dispose()
   assert.equal(realpathSync(direct), f.local)
+  assert.deepEqual(f.warnings, [])
 })
 
 test('refresh repairs missing links, serializes updates and cannot recreate links after disposal', async t => {
