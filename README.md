@@ -23,6 +23,10 @@ For local aggregate bundles, use the member list or the top of a sub-plugin deta
 to switch individual sub-plugins between local checkouts and bundled npm dependencies via managed overlays
 under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
 
+On hosts with hot reload, Atlas Dev maintains links for nested local members and removes them when disabled.
+After rebuilding a member, use Plugin Manager to reapply its enabled state so the Host checks for changes.
+The Client may update first. Refreshing the page alone does not reload Host code.
+
 Use the search box below the workspace path to find installed bundles and sub-plugins by name, feature, package or ID.
 Choose **Enabled** or **Disabled** to narrow the results.
 Bundles expand to show matching sub-plugins. Press **Esc** in the search box to clear the text.
