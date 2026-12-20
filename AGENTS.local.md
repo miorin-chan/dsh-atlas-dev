@@ -80,3 +80,6 @@ without circular self-replacement.
 - From the workspace root, run `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`.
 - Verify unit tests (`test/overlay-builder.test.mts`, `test/local-dev-service.test.mts`,
   `test/collection-service.test.mts`, `test/collection-host.test.mts`) and client tests (`test/client.test.mts`).
+- Feature screenshots are defined in `scripts/shots.mts` and captured
+  with [`@miorin/dsh-plugin-shots`](https://github.com/miorin-chan/dsh-plugin-shots) (`npx @miorin/dsh-plugin-shots`,
+  or `--write` to update `docs/assets/screenshots/` in place).
