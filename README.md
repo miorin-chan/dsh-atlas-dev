@@ -6,7 +6,6 @@ Switch installed DeepSeek Harness bundles and aggregate sub-plugins between npm
 and local workspace checkouts without modifying source trees.
 In **Plugins → Add plugin**, select this directory or install `@miorin/dsh-atlas-dev` in a developer profile.
 
-Requires DeepSeek Harness `0.2.2-rc.5` or newer.
 Because `@miorin/dsh-atlas-dev` stays independent of other Atlas plugins, it protects only itself
 and can switch other Atlas bundles as well as aggregate or standalone profile bundles.
 

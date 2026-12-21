@@ -6,7 +6,6 @@
 将 DeepSeek Harness 当前 profile 中已安装的插件包与聚合子插件在 npm 与本地工作区源码仓库之间切换。
 在开发用的 profile 中打开 **插件 → 添加插件** 选择本目录，或输入 `@miorin/dsh-atlas-dev` 安装。
 
-需要 DeepSeek Harness `0.2.2-rc.5` 或更新版本。
 由于 `@miorin/dsh-atlas-dev` 独立于其他模块化改良计划插件之外，它只保护自身不被替换，
 因此可以直接切换其他 Atlas 插件、聚合包或独立插件包的来源。
 
