@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { apply as applyHost } from '../index.js'
 import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
-import { ATLAS_MANAGER_PACKAGE, LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
+import { LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
 import { OperationGate } from '../lib/operation-gate.js'
 import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion } from '../lib/registry-target.js'
 
@@ -197,7 +197,7 @@ test('validates local-dev IPC requests and rejects legacy or invalid inputs', ()
   }
 })
 
-test('switches @miorin/dsh-atlas-atlas and standalone bundles while protecting only @miorin/dsh-atlas-dev', async t => {
+test('switches standalone bundles including @miorin/dsh-atlas-profile while protecting only @miorin/dsh-atlas-dev', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-single-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -205,11 +205,12 @@ test('switches @miorin/dsh-atlas-atlas and standalone bundles while protecting o
   mkdirSync(profileDir, { recursive: true })
   let workspaceDir = join(root, 'workspace')
 
+  const profilePkg = '@miorin/dsh-atlas-profile'
   const regAtlasOld = join(root, 'reg', 'atlas@0.2.0')
   const regAtlasLatest = join(root, 'reg', 'atlas@0.2.1')
-  createBundleDir(regAtlasOld, ATLAS_MANAGER_PACKAGE, '0.2.0')
-  createBundleDir(regAtlasLatest, ATLAS_MANAGER_PACKAGE, '0.2.1')
-  createBundleDir(join(workspaceDir, 'dsh-atlas-atlas'), ATLAS_MANAGER_PACKAGE, '0.2.2')
+  createBundleDir(regAtlasOld, profilePkg, '0.2.0')
+  createBundleDir(regAtlasLatest, profilePkg, '0.2.1')
+  createBundleDir(join(workspaceDir, 'dsh-atlas-profile'), profilePkg, '0.2.2')
 
   const regSingleOld = join(root, 'reg', 'single@0.1.0')
   const regSingleLatest = join(root, 'reg', 'single@0.3.0')
@@ -218,13 +219,13 @@ test('switches @miorin/dsh-atlas-atlas and standalone bundles while protecting o
   createBundleDir(join(workspaceDir, 'dsh-single'), '@miorin/dsh-single', '0.2.0')
 
   const registry = new Map([
-    [`${ATLAS_MANAGER_PACKAGE}@0.2.0`, regAtlasOld],
-    [ATLAS_MANAGER_PACKAGE, regAtlasLatest],
+    [`${profilePkg}@0.2.0`, regAtlasOld],
+    [profilePkg, regAtlasLatest],
     ['@miorin/dsh-single@0.1.0', regSingleOld],
     ['@miorin/dsh-single', regSingleLatest],
   ])
   const { manager, installed } = createMemoryManager(profileDir, registry)
-  await manager.installBundle(`${ATLAS_MANAGER_PACKAGE}@0.2.0`, { enabled: true })
+  await manager.installBundle(`${profilePkg}@0.2.0`, { enabled: true })
   await manager.installBundle('@miorin/dsh-single@0.1.0', { enabled: true })
   installed.set(PACKAGE, {
     name: PACKAGE, version: '0.1.0', source: `link:${workspaceDir}/dsh-atlas-dev`, enabled: true, official: false, removable: true,
@@ -242,11 +243,11 @@ test('switches @miorin/dsh-atlas-atlas and standalone bundles while protecting o
     getWorkspaceDir: () => workspaceDir,
   })
 
-  // overview lists dsh-atlas-atlas first, excludes self (@miorin/dsh-atlas-dev) and official bundles.
+  // overview lists bundles in alphabetical order, excluding self (@miorin/dsh-atlas-dev) and official bundles.
   const ov = await service.overview()
   assert.deepEqual(
     ov.bundles.map(item => item.packageName),
-    [ATLAS_MANAGER_PACKAGE, '@miorin/dsh-single', '@miorin/git-plugin'],
+    [profilePkg, '@miorin/dsh-single', '@miorin/git-plugin'],
   )
 
   // Protects only self (@miorin/dsh-atlas-dev).
@@ -264,13 +265,13 @@ test('switches @miorin/dsh-atlas-atlas and standalone bundles while protecting o
     (err: unknown) => err instanceof LocalDevError && err.code === 'not-manageable',
   )
 
-  // Switches @miorin/dsh-atlas-atlas from npm -> local -> npm cleanly!
-  const atlasLocal = await service.switchSource(ATLAS_MANAGER_PACKAGE, 'local')
+  // Switches @miorin/dsh-atlas-profile from npm -> local -> npm cleanly!
+  const atlasLocal = await service.switchSource(profilePkg, 'local')
   assert.equal(atlasLocal.mode, 'local')
   assert.equal(atlasLocal.currentVersion, '0.2.2')
   assert.equal(atlasLocal.enabled, true)
 
-  const atlasNpm = await service.switchSource(ATLAS_MANAGER_PACKAGE, 'npm')
+  const atlasNpm = await service.switchSource(profilePkg, 'npm')
   assert.equal(atlasNpm.mode, 'npm')
   assert.equal(atlasNpm.currentVersion, '0.2.1')
   assert.equal(atlasNpm.enabled, true)

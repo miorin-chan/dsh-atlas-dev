@@ -12,7 +12,6 @@ type PanelProps = { usePanelInfo: (select: (panel: { activePanelId: string | nul
 
 export const beforeInstalled: ReadonlyMap<string, number> = new Map([
   ['dsh-atlas-universe', -1100],
-  ['dsh-atlas-atlas', -900],
   ['dsh-atlas-dev', -800],
 ])
 

@@ -9,8 +9,7 @@ Where the two conflict, this file wins.
 
 This bundle provides local-development source switching between npm releases and local workspace checkouts
 for DSH plugins and aggregate bundles, plus profile-scoped named plugin collections with three-state batch enablement.
-It must remain independent of all Atlas aggregate bundles so it can switch them (including `@miorin/dsh-atlas-atlas`)
-without circular self-replacement.
+It must remain independent of other Atlas bundles so it can switch them without circular self-replacement.
 
 ## Project documentation
 

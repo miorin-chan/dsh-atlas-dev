@@ -17,7 +17,6 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import devIcon from '../../icon.svg'
 import type { BundleMatch } from '../lib/bundle-search.js'
 import {
   canUninstall,
@@ -56,10 +55,9 @@ import { PLUGIN_SWITCH_CSS, usePluginSwitches, type PluginSwitches } from './plu
 import { registerPluginTab } from './plugin-tab.js'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
 import { marked, MatchReasons, useReasonLabel, type ReasonLabel } from './search-evidence.js'
-import { PANEL_CSS, SHORTCUT_CSS } from './styles.js'
+import { PANEL_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
-const DEV_SHORTCUT_FACTORY = 'dsh-atlas-dev.manager-shortcut'
 const CONFIG_SLOT = 'plugins.bundle.config'
 const DETAIL_ACTION_SLOT = 'plugins.detail.actions'
 const DETAIL_BADGE_SLOT = 'plugins.detail.badge'
@@ -83,9 +81,6 @@ type DevPanelLocale = PropsLocale<typeof NS>['t']
 type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface SlotFactoryMap {
-    'dsh-atlas-dev.manager-shortcut': { scope: 'root' }
-  }
   interface LocaleNamespaceMap {
     'dsh-atlas-dev': DevLabelKey
   }
@@ -734,31 +729,6 @@ export function apply(ctx: ClientContext): void {
         view === 'page' ? <DevPanel useRemoteAccess={useRemoteAccess} /> : null
       )),
     )
-    const shortcut = ctx.slots.registerFactory({ name: DEV_SHORTCUT_FACTORY, scope: 'root' }, ({ openPackage }: NavigationProps) => {
-      useSyncExternalStore(subscribeLocale, localeSnapshot)
-      const diagSnap = useSyncExternalStore(subscribeDiagnostics, diagnosticsSnapshot, diagnosticsSnapshot)
-      const open = openPackage ?? getBundleOpener()
-      if (!open) return null
-      const issueTotal = diagSnap.hardFaultCount + diagSnap.warningCount
-      return (
-        <>
-          <style>{SHORTCUT_CSS}</style>
-          <Tooltip label={t('devBundleDescription')} side="top" portal delayMs={300} focusDelayMs={300}>
-            <button
-              type="button"
-              className="dsh-atlas-dev-shortcut"
-              data-atlas-dev-shortcut=""
-              onClick={() => open(PACKAGE)}
-            >
-              <img src={devIcon} width={16} height={16} alt="" />
-              <span className="dsh-atlas-dev-shortcut-title">{t('devBundleTitle')}</span>
-              {issueTotal > 0 && <StateDot state="warning" size={8} />}
-              <span className="dsh-atlas-dev-shortcut-open" aria-hidden="true"><OpenDetailsIcon /></span>
-            </button>
-          </Tooltip>
-        </>
-      )
-    })
     const overlayPill = ctx.slots.inject(
       OVERLAY_SLOT,
       () => ctx.slots.register({
@@ -825,7 +795,6 @@ export function apply(ctx: ClientContext): void {
       detailBadge()
       detailAction()
       overlayPill()
-      shortcut()
       panel()
       formChanged()
       reset()

@@ -7,15 +7,13 @@ and local workspace checkouts without modifying source trees.
 In **Plugins → Add plugin**, select this directory or install `@miorin/dsh-atlas-dev` in a developer profile.
 
 Requires DeepSeek Harness `0.2.2-rc.5` or newer.
-Because `@miorin/dsh-atlas-dev` stays outside every Atlas aggregate bundle, it protects only itself
-and can switch `@miorin/dsh-atlas-atlas` as well as other aggregate or standalone profile bundles.
+Because `@miorin/dsh-atlas-dev` stays independent of other Atlas plugins, it protects only itself
+and can switch other Atlas bundles as well as aggregate or standalone profile bundles.
 
 Open **Plugins → Dev** to manage sources, plugin collections and runtime diagnostics.
 Enabling this plugin keeps your default tab unchanged.
 Open another bundle's details and use Back to return to **Dev**.
-The same controls remain available on the plugin's detail page.
-Open it from **Installed** or the shortcut beside the bundle list heading on the **Modules** tab
-or the **Atlas Modular Improvement Plan** detail page.
+The same controls remain available on the plugin's detail page from **Installed**.
 
 Save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
 and use **npm / Local** in this panel or at the top of any manageable plugin detail page.

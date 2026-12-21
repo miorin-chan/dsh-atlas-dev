@@ -9,20 +9,18 @@
 
 ## 定位与边界
 
-- `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
+- `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，独立于其他模块化改良计划插件。
 - 「开发」通过 `plugins.tab` 注册，ID 为 `dsh-atlas-dev`，顺序值为 `-800`，保留用户选择的默认页签。
-  插件自带[页签排序适配](../src/client/tab-order.tsx)，与万物、模块和页签排序插件共用 `shell.overlay` 的一个位置。
+  插件自带[页签排序适配](../src/client/tab-order.tsx)，与万物和页签排序插件共用 `shell.overlay` 的一个位置。
   单独启用时，「开发」仍排在「已安装」之前。
   该页签与 `plugins.bundle.config` 的 `page` 视图共用 `DevPanel`。
   [通用页签组件](../src/client/plugin-tab.tsx)负责注册页签和渲染纯文字标题。
   插件自身的详情入口保留在「已安装」。
   页签内打开插件包详情时使用宿主传入的 `openPackage`，让返回操作回到来源页签。
-  「模块」页签也将此回调传给 `dsh-atlas-dev.manager-shortcut`，原生详情页上的入口沿用 `pluginNavigation.openBundle`。
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
   启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
   插件集合是独立的用户数据，通过宿主 `storageDomain` 按 profile 保存，不进入 `Config`；停用插件不会主动清空它。
-- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换 `@miorin/dsh-atlas-atlas`、
-  各 `dsh.aggregate` 聚合包及普通独立插件包的来源。
+- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换其他 Atlas 插件、各 `dsh.aggregate` 聚合包及普通独立插件包的来源。
 
 ## 无状态切换与 Overlay 组装
 

@@ -256,44 +256,15 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
   assert.equal(restricted.root.findAllByType('button').length, 0)
   act(() => restricted.unmount())
 
-  const shortcutId = 'dsh-atlas-dev.manager-shortcut'
-  const shortcut = slots.get(shortcutId)
-  assert.ok(shortcut)
-  assert.equal(shortcut.options.scope, 'root')
   assert.equal(slots.has('plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'), false)
-  const renderShortcut = () => createElement(shortcut.render as never)
-  const view = mountSync(renderShortcut())
-  assert.equal(view.toJSON(), null)
-  navigationAvailable = true
-  act(() => view.update(renderShortcut()))
-  const button = view.root.findByType('button')
-  assert.equal(button.props['data-atlas-dev-shortcut'], '')
-  assert.equal(button.parent?.props['data-test-tooltip-label'], labels.zh.devBundleDescription)
-  const title = button.findByProps({ className: 'dsh-atlas-dev-shortcut-title' })
-  assert.equal(textContent(title), '开发模块化改良计划')
-  assert.equal(textContent(button), '开发模块化改良计划')
-  const icon = button.findByType('img')
-  assert.match(icon.props.src, /^data:image\/svg\+xml[;,]/)
-  assert.equal(icon.props.alt, '')
-  assert.equal(button.children[0], icon)
-  assert.equal(button.findByProps({ className: 'dsh-atlas-dev-shortcut-open' }).props['aria-hidden'], 'true')
-  act(() => button.props.onClick())
-  assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
-  const fromModules: string[] = []
-  act(() => view.update(createElement(shortcut.render as never, { openPackage: (name: string) => fromModules.push(name) })))
-  act(() => view.root.findByType('button').props.onClick())
-  assert.deepEqual(fromModules, ['@miorin/dsh-atlas-dev'])
-  assert.deepEqual(opened, ['@miorin/dsh-atlas-dev'])
-  act(() => view.unmount())
 
   for (const dispose of effects.reverse()) dispose()
-  assert.equal(slots.has(shortcutId), false)
   assert.equal(locales.size, 0)
   assert.equal(slots.size, 0)
   assert.equal(subscriptions.size, 0)
 })
 
-test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member switches, and excludes self', async () => {
+test('renders dev workspace panel, handles @miorin/dsh-atlas-profile and member switches, and excludes self', async () => {
   const effects: Array<() => void> = []
   const mutations: unknown[][] = []
   const fetchRequests: Array<{ action: string; packageName?: string; memberName?: string; mode?: string }> = []
@@ -320,15 +291,15 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
               workspaceDirValid: form.snapshot.value.localWorkspaceDir.startsWith('/'),
               bundles: [
                 {
-                  packageName: '@miorin/dsh-atlas-atlas',
+                  packageName: '@miorin/dsh-atlas-profile',
                   installed: true,
                   enabled: true,
                   official: false,
                   isAggregate: false,
                   manageable: true,
                   mode: 'npm',
-                  currentSource: '@miorin/dsh-atlas-atlas@0.2.1',
-                  currentVersion: '0.2.1',
+                  currentSource: '@miorin/dsh-atlas-profile@0.1.5',
+                  currentVersion: '0.1.5',
                   canSwitchToLocal: true,
                   canSwitchToNpm: false,
                   localCheckoutAvailable: true,
@@ -408,7 +379,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     if (body.action === 'inspect') {
       const isSession = body.packageName === '@miorin/dsh-atlas-session'
       const isList = body.packageName === '@miorin/dsh-atlas-list'
-      const isAtlas = body.packageName === '@miorin/dsh-atlas-atlas'
+      const isAtlas = body.packageName === '@miorin/dsh-atlas-profile'
       const missingCheckout = body.packageName === '@example/missing-checkout'
       return {
         async json() {
@@ -568,7 +539,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
           return {
             ok: true,
             value: [
-              { name: '@miorin/dsh-atlas-atlas', enabled: true, meta: { title: 'Atlas Manager', icon: 'data:image/svg+xml,atlas' }, rows: [] },
+              { name: '@miorin/dsh-atlas-profile', enabled: true, meta: { title: 'Atlas Profile', icon: 'data:image/svg+xml,atlas' }, rows: [] },
               {
                 name: '@miorin/dsh-atlas-list',
                 enabled: true,
@@ -687,7 +658,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(tabView!.root.findAllByType('input').length, 0)
     assert.equal(tabView!.root.findAllByProps({ 'data-atlas-dev-collections': '' }).length, 0)
 
-    // Panel renders workspace path editor, @miorin/dsh-atlas-atlas, @miorin/dsh-atlas-list, and @miorin/dsh-atlas-session without raw link paths.
+    // Panel renders workspace path editor, @miorin/dsh-atlas-profile, @miorin/dsh-atlas-list, and @miorin/dsh-atlas-session without raw link paths.
     const pageText = textContent(pageView!.root)
     assert.equal(pageText.includes('link:/repos'), false)
 
@@ -708,7 +679,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.deepEqual(mutations, [[{ op: 'set', path: ['localWorkspaceDir'], value: '/next-repos' }]])
 
     // Icons render custom SVG URLs when available and fall back to PluginArtworkDefault otherwise.
-    const atlasRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-atlas' })
+    const atlasRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-profile' })
     assert.equal(atlasRow.findByType('img').props.src, 'data:image/svg+xml,atlas')
     const listRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-list' })
     assert.ok(listRow.findByProps({ 'data-artwork': 'default' }))
@@ -721,8 +692,8 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(sessionRow.findAll(n => n.type === 'p' && n.children.includes('disabled')).length, 0)
 
     // Open-bundle jump arrow triggers pluginNavigation.openBundle.
-    pageView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-atlas' }).props.onClick()
-    assert.deepEqual(openedBundles, ['@miorin/dsh-atlas-atlas'])
+    pageView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-profile' }).props.onClick()
+    assert.deepEqual(openedBundles, ['@miorin/dsh-atlas-profile'])
 
     // Members start collapsed and expand individually or via expand-all.
     assert.equal(pageView!.root.findAllByProps({ 'data-atlas-dev-members-body': '@miorin/dsh-atlas-list' }).length, 0)
@@ -780,7 +751,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     await act(async () => {
       atlasRow.findByProps({ 'data-segment-value': 'local' }).props.onClick()
     })
-    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-atlas' && req.mode === 'local'))
+    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-profile' && req.mode === 'local'))
 
     await act(async () => {
       pageView!.root.findByProps({ 'data-atlas-dev-promote': '@miorin/dsh-atlas-list' }).props.onClick()
@@ -818,7 +789,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     const hidden: ReturnType<typeof create>[] = []
     fetchRequests.length = 0
     await act(async () => {
-      atlasAction = mount(DetailAction, detailProps('@miorin/dsh-atlas-atlas'))
+      atlasAction = mount(DetailAction, detailProps('@miorin/dsh-atlas-profile'))
       rowAction = mount(DetailAction, memberProps('@miorin/dsh-atlas-list', '@miorin/dsh-watched-sessions/extra'))
       npmRowAction = mount(DetailAction, memberProps('@miorin/dsh-atlas-session', '@miorin/dsh-next-actions'))
       standaloneAction = mount(DetailAction, detailProps('@example/standalone', endpoint => endpoint !== 'pluginManager/removeBundle'))
@@ -833,7 +804,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
         mount(DetailAction, memberProps('@miorin/dsh-atlas-list', '@example/unmatched')),
       )
       atlasDetailView = create(createElement(DetailSection as never, {
-        subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-atlas', installed: true, availability: 'profile', official: false, enabled: true, rows: [] } },
+        subject: { kind: 'bundle', pkg: { name: '@miorin/dsh-atlas-profile', installed: true, availability: 'profile', official: false, enabled: true, rows: [] } },
         t: (key: string) => key,
         useRemoteAccess: () => true,
       }))
@@ -909,7 +880,7 @@ test('renders dev workspace panel, handles @miorin/dsh-atlas-atlas and member sw
     assert.equal(standaloneAction!.root.findByProps({ role: 'tablist' }).props['data-segmented-value'], 'npm')
 
     await act(async () => { localSegment(atlasAction!).props.onClick() })
-    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-atlas' && req.mode === 'local'))
+    assert.ok(fetchRequests.some(req => req.action === 'switch' && req.packageName === '@miorin/dsh-atlas-profile' && req.mode === 'local'))
 
     const badgeTag = badgeView!.root.findByProps({ 'data-tag-tone': 'info' })
     assert.deepEqual(badgeTag.children, ['localSourceTag (1/2)'])

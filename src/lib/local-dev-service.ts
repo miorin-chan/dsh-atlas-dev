@@ -11,7 +11,6 @@ import {
   type CheckedBundle,
 } from './bundle-inspector.js'
 import {
-  ATLAS_MANAGER_PACKAGE,
   LocalDevError,
   NPM_REGISTRY,
   PACKAGE,
@@ -162,8 +161,6 @@ async function readInstalledLocalMembers(
 
 function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus): number {
   if (a.packageName === b.packageName) return 0
-  if (a.packageName === ATLAS_MANAGER_PACKAGE) return -1
-  if (b.packageName === ATLAS_MANAGER_PACKAGE) return 1
   if (a.isAggregate !== b.isAggregate) return a.isAggregate ? -1 : 1
   return a.packageName < b.packageName ? -1 : 1
 }

@@ -1,7 +1,7 @@
 import { SEARCH_FILTER_CSS } from './search-filters.js'
 
 // Inward chevron icon mirrors IconChevronsUpDownOutlineMedium from @deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5.
-// Bundle row and sub-plugin outline patterns align with dsh-atlas-atlas and dsh-aggregate. See THIRD-PARTY-NOTICES.md.
+// Bundle row and sub-plugin outline patterns align with native Plugin Manager rows. See THIRD-PARTY-NOTICES.md.
 const TAG_CSS = `
 .dsh-atlas-dev-tag.dsh-atlas-dev-tag {
   height: 18px;
@@ -1260,79 +1260,6 @@ export const DETAIL_SECTION_CSS = `${SHARED_DETAIL_AND_PANEL_CSS}${DETAIL_ONLY_C
 export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}${COLLECTIONS_CSS}${COLLECTION_EDITOR_CSS}`
 
 export const CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${BADGE_WRAPPER_CSS}${DETAIL_ONLY_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}`
-
-// The Atlas manager shortcut renders inside the dsh-atlas-atlas list heading row, where CSS is absent.
-// It follows that page's quiet heading actions and the rows' open-details arrow.
-export const SHORTCUT_CSS = `
-.dsh-atlas-dev-shortcut {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-  height: 28px;
-  padding: 0 4px 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-.dsh-atlas-dev-shortcut > img {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-}
-.dsh-atlas-dev-shortcut-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dsh-atlas-dev-shortcut-open {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  opacity: 0.55;
-  transition: opacity 120ms ease, color 120ms ease;
-}
-@media (hover: hover) {
-  .dsh-atlas-dev-shortcut:hover {
-    color: var(--dsw-alias-label-primary);
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-  .dsh-atlas-dev-shortcut:hover .dsh-atlas-dev-shortcut-open {
-    opacity: 1;
-    color: var(--dsw-alias-state-business-primary);
-  }
-}
-.dsh-atlas-dev-shortcut:active {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-active);
-}
-.dsh-atlas-dev-shortcut:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-.dsh-atlas-dev-shortcut:focus-visible .dsh-atlas-dev-shortcut-open {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .dsh-atlas-dev-shortcut,
-  .dsh-atlas-dev-shortcut-open {
-    transition: none;
-  }
-}
-`
 
 // Floating shell.overlay alert pill: completely absent when healthy; renders a compact amber
 // status pill at the bottom-right corner with pointer-events opt-in when a slot retires or crashes.

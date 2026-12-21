@@ -1,7 +1,6 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 
 export const PACKAGE = '@miorin/dsh-atlas-dev'
-export const ATLAS_MANAGER_PACKAGE = '@miorin/dsh-atlas-atlas'
 export const ENTRY_ID = 'dsh-atlas-dev'
 export const LOCAL_DEV_ROUTE = '/api/dsh-atlas-local-dev'
 export const NPM_REGISTRY = 'https://registry.npmjs.org/'
