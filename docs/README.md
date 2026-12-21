@@ -4,6 +4,7 @@
 - [使用说明](../README.zh.md) · [English README](../README.md)：插件安装、工作区路径配置及来源切换入口。
 - [已安装列表搜索](#已安装列表搜索)说明检索范围、状态判定与临时展开。
 - [单项启停](#单项启停)：原生开关的状态来源、权限和刷新范围。
+- [就地卸载](#就地卸载)：显示条件、宿主复核和临时目录的清理时机。
 - [插件集合与三段式开关](#插件集合与三段式开关)：集合存储、批量执行和面板交互契约。
 
 ## 定位与边界
@@ -25,8 +26,8 @@
 
 ## 无状态切换与 Overlay 组装
 
-Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提供 `overview`、`inspect`、
-`switch` 与 `switch-member` 四个动作：
+Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提供 `overview`、`inspect`、`switch`、
+`switch-member` 与 `uninstall` 五个动作（卸载见[就地卸载](#就地卸载)）：
 
 - **无状态单一事实源**：直接读取 DSH 的 `BundleInfo.source`（`link:` 判定为 `local`，
   registry 判定为 `npm`）及已安装聚合包 `node_modules/<member>` 软链真实路径判定当前状态，不在磁盘写入 `state.json`。
@@ -102,6 +103,23 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   操作结束后重新读取包、插件和集合快照，即使没有收到 `plugin-manager/changed` 也会刷新。
   失败、需要重启或被覆盖等结果通过原生 `Toast` 提示。
 
+## 就地卸载
+
+[卸载按钮](../src/client/bundle-uninstall.tsx)只出现在已安装列表的整包行，沿用原生详情页的图标、文案和确认对话框样式。
+`canUninstall` 同时决定按钮是否显示和宿主是否放行，因此两端条件一致：已安装、已停用、
+可移除，且不是本插件、官方包或 DSH 保留的管理项。
+它不看来源类型，Git 来源和文件缺失的包也能卸载。
+没有 `pluginManager/removeBundle` 权限时不显示按钮。
+
+- 卸载走宿主路由的 `uninstall` 动作，与来源切换和集合写入共用 `OperationGate`。
+  宿主在取得互斥后重新读取清单，对话框打开期间被重新启用的包会返回 `uninstall-unavailable`。
+- 宿主原样返回 `pluginManager.removeBundle` 的 `ChangeResult`，面板据此显示原生的失败原因或重启提示。
+  所在行可能已经消失，所以结果用面板级 `Toast` 显示。
+  无论成败都会重新读取清单。
+- 移除本地聚合包时保留它的 overlay。
+  当前进程加载过的模块仍可能经由该目录解析，下次切到本地或 DSH 重启后的首次读取会清理它，
+  与[切回 npm](#无状态切换与-overlay-组装) 的规则相同。
+
 ## 插件集合与三段式开关
 
 ### 数据与存储
@@ -136,7 +154,7 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   `restart-required`、`overridden` 作为各自的成员结果返回，不折算成普通成功，也不自动重启 DSH。
   同一目标重试会跳过已达标项。
 - Host 在内存中保留最近一次操作及其逐步结果，`operation` 供客户端轮询。
-  `src/lib/operation-gate.ts` 让来源切换、集合批量与集合保存/删除互斥，忙时返回 `busy`。
+  `src/lib/operation-gate.ts` 让来源切换、卸载、集合批量与集合保存/删除互斥，忙时返回 `busy`。
   进程重启后面板重新读取实际状态；集合数据仍在 `storageDomain` 中。
 - 集合不能以 `@miorin/dsh-atlas-dev` 自身为成员；目录也不列出该包，解析为自保护原因 `self`。
   DSH 标记 `management-required` 或 `unaddressable` 的包、行以及已卸载的包或已移除的行以对应原因跳过，成员保留。
@@ -226,6 +244,20 @@ DSH `0.3.0-rc.4` 的宿主在重组配置时比较已加载的文件。
 开发插件不自动触发重组，不改变宿主要求重启的模块限制。
 
 ## 验证记录
+
+### 2026-12-20 就地卸载
+
+DSH `0.3.0-rc.4` 下通过 57 项自动化测试。
+覆盖按钮显示条件、取消与确认、写入互斥、宿主复核拒绝、失败与重启提示，以及 overlay 的保留和清理。
+
+在浅色和深色的一次性 Web profile 中检查「开发」页签。
+
+- 包开启时没有垃圾桶，停用后出现，重新开启后消失。
+  对话框按 Esc 关闭后焦点回到垃圾桶，安装记录不变。
+- 确认卸载后该行消失，profile 的 `package.json` 不再包含该包，源码目录保留。
+  接着按 Tab 会移到原位置之后的控件。
+- 把聚合包的一个成员切到本地再整包卸载，成员行没有垃圾桶，卸载后 overlay 和两个源码目录都在。
+- 1280、390 和 320 像素宽度下，按钮和开关均未超出面板，控制台没有错误。
 
 ### 2026-12-20 聚合成员重载
 

@@ -1176,6 +1176,11 @@ const COLLECTION_EDITOR_CSS = `
   --dsh-button-outline-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent);
   --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
 }
+.dsh-atlas-dev-uninstall.dsh-atlas-dev-uninstall {
+  flex: none;
+  width: 28px;
+  padding: 0;
+}
 .dsh-atlas-dev-danger-fill.dsh-atlas-dev-danger-fill {
   --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
   --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-primary);

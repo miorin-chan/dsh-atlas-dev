@@ -1,3 +1,5 @@
+import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
+
 export const PACKAGE = '@miorin/dsh-atlas-dev'
 export const ATLAS_MANAGER_PACKAGE = '@miorin/dsh-atlas-atlas'
 export const ENTRY_ID = 'dsh-atlas-dev'
@@ -71,6 +73,14 @@ export interface LocalDevOverview {
   readonly bundles: readonly BundleLocalDevStatus[]
 }
 
+/** Only a disabled third-party bundle can be uninstalled here. Any source qualifies, including ones that cannot switch. */
+export function canUninstall(
+  bundle: Pick<BundleInfo, 'name' | 'official' | 'installed' | 'enabled' | 'removable' | 'readOnlyReason'>,
+): boolean {
+  return bundle.name !== PACKAGE && !bundle.official && bundle.installed && !bundle.enabled
+    && bundle.removable && bundle.readOnlyReason === undefined
+}
+
 export type LocalDevErrorCode =
   | 'no-workspace-dir'
   | 'invalid-request'
@@ -83,6 +93,7 @@ export type LocalDevErrorCode =
   | 'invalid-checkout'
   | 'overlay-failed'
   | 'switch-failed'
+  | 'uninstall-unavailable'
 
 export class LocalDevError extends Error {
   constructor(
@@ -99,6 +110,7 @@ export type LocalDevRequest =
   | { readonly action: 'inspect'; readonly packageName: string }
   | { readonly action: 'switch'; readonly packageName: string; readonly mode: SourceMode }
   | { readonly action: 'switch-member'; readonly packageName: string; readonly memberName: string; readonly mode: SourceMode }
+  | { readonly action: 'uninstall'; readonly packageName: string }
 
 export type LocalDevResponse<T = unknown> =
   | { readonly ok: true; readonly value: T }
@@ -125,7 +137,7 @@ export function parseLocalDevRequest(raw: unknown): LocalDevRequest {
   if (!isPackageName(packageName)) {
     throw new LocalDevError('invalid-request', 'Valid packageName is required')
   }
-  if (action === 'inspect') {
+  if (action === 'inspect' || action === 'uninstall') {
     return { action, packageName }
   }
   if (action === 'switch' && (mode === 'npm' || mode === 'local')) {

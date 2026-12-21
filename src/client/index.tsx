@@ -16,10 +16,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
-import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import devIcon from '../../icon.svg'
 import type { BundleMatch } from '../lib/bundle-search.js'
 import {
+  canUninstall,
   ENTRY_ID,
   normalizeWorkspaceDir,
   PACKAGE,
@@ -31,6 +32,7 @@ import {
 } from '../lib/local-dev-types.js'
 import { describeMatch } from '../lib/search-match.js'
 import { BundleSearch, useBundleSearch } from './bundle-search.js'
+import { UninstallButton, useBundleUninstall } from './bundle-uninstall.js'
 import { PluginsCollections } from './collections.js'
 import { createDetailStore } from './detail-store.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
@@ -167,12 +169,15 @@ export function apply(ctx: ClientContext): void {
     busy,
     busyTarget,
     canSwitch,
+    canRemove,
+    uninstalling,
     openPackage,
     isExpanded,
     onToggleExpand,
     faultCount,
     error,
     onAction,
+    onUninstall,
   }: {
     readonly status: BundleLocalDevStatus
     readonly bundleInfo?: BundleInfo
@@ -185,13 +190,17 @@ export function apply(ctx: ClientContext): void {
     readonly busy: boolean
     readonly busyTarget?: BusyTarget
     readonly canSwitch: boolean
+    readonly canRemove: boolean
+    readonly uninstalling: boolean
     readonly openPackage?: PluginTabProps['openPackage']
     readonly isExpanded: boolean
     readonly onToggleExpand?: () => void
     readonly faultCount: number
     readonly error?: { readonly code: LocalDevErrorCode; readonly detail?: string }
     readonly onAction: (request: LocalDevRequest) => void
+    readonly onUninstall: () => void
   }) {
+    const row = useRef<HTMLLIElement>(null)
     const canExpand = status.isAggregate && status.members.length > 0 && onToggleExpand !== undefined
     // A heading-only keyword match can still expand the entire bundle.
     const fullMemberList = !hit || hit.members.size === status.members.length || (canExpand && !hit.members.size)
@@ -210,6 +219,8 @@ export function apply(ctx: ClientContext): void {
 
     return (
       <li
+        ref={row}
+        tabIndex={-1}
         className="dsh-atlas-dev-row"
         data-atlas-dev-bundle={status.packageName}
         data-search-hit={hit ? '' : undefined}
@@ -263,6 +274,9 @@ export function apply(ctx: ClientContext): void {
             {isRowBusy && (
               <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>
             )}
+            {uninstalling && (
+              <p className="dsh-atlas-dev-status" role="status">{t('uninstalling')}</p>
+            )}
             {status.restartRequired && (
               <p className="dsh-atlas-dev-status" role="status">{t('localDevRestart')}</p>
             )}
@@ -277,7 +291,7 @@ export function apply(ctx: ClientContext): void {
           </div>
 
           <div className="dsh-atlas-dev-control">
-            {isBundleBusy && <StateDot state="ongoing" size={14} />}
+            {(isBundleBusy || uninstalling) && <StateDot state="ongoing" size={14} />}
             {status.mode === 'local' && status.canSwitchToLocal && fullMemberList && (
               <Button
                 variant="outline"
@@ -301,6 +315,20 @@ export function apply(ctx: ClientContext): void {
               t={t}
               onChange={next => onAction({ action: 'switch', packageName: status.packageName, mode: next })}
             />
+            {canRemove && bundleInfo && canUninstall(bundleInfo) && (
+              <UninstallButton
+                packageName={status.packageName}
+                title={title}
+                disabled={busy}
+                t={t}
+                managerText={managerText}
+                onConfirm={() => {
+                  // The dialog returns focus to a button that is now disabled. Hold the user's place in the list instead.
+                  row.current?.focus({ preventScroll: true })
+                  onUninstall()
+                }}
+              />
+            )}
             {toggle}
           </div>
         </div>
@@ -334,6 +362,7 @@ export function apply(ctx: ClientContext): void {
 
   function DevPanelContent({ useRemoteAccess, openPackage }: PanelProps) {
     const canSwitch = useCanSwitch(useRemoteAccess)
+    const canRemove = useRemoteAccess('pluginManager/removeBundle')
     const canListPlugins = useRemoteAccess('pluginManager/listPlugins')
     const canSetBundles = useRemoteAccess('pluginManager/setBundleEnabled')
     const canSetPlugins = useRemoteAccess('pluginManager/setPluginEnabled')
@@ -391,7 +420,8 @@ export function apply(ctx: ClientContext): void {
     const pathValid = workspaceDir.trim() === '' || normalizeWorkspaceDir(workspaceDir) !== undefined
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
-    const sourceBusy = loading || saving || busyTarget !== undefined
+    const removal = useBundleUninstall({ t, managerText, refresh: emitUpdate })
+    const sourceBusy = loading || saving || busyTarget !== undefined || removal.pending !== undefined
     const switches = usePluginSwitches({
       manager,
       t: managerText,
@@ -501,6 +531,7 @@ export function apply(ctx: ClientContext): void {
     return (
       <>
         {switches.notice}
+        {removal.notice}
         {diagSnap.records.length > 0 && (
           <RuntimeDiagnosticsList
             records={diagSnap.records}
@@ -623,12 +654,18 @@ export function apply(ctx: ClientContext): void {
                 busy={busy}
                 busyTarget={busyTarget}
                 canSwitch={canSwitch}
+                canRemove={canRemove}
+                uninstalling={removal.pending === status.packageName}
                 openPackage={openPackage}
                 isExpanded={search.expanded(status.packageName)}
                 onToggleExpand={expandable.includes(status.packageName) ? () => search.toggle(status.packageName) : undefined}
                 faultCount={countBundleFaults(status)}
                 error={switchError?.packageName === status.packageName ? switchError : undefined}
                 onAction={req => { void runAction(req) }}
+                onUninstall={() => {
+                  setSwitchError(undefined)
+                  void removal.uninstall(status.packageName, resolveTitle(status.packageName))
+                }}
               />
             ))}
           </ul>

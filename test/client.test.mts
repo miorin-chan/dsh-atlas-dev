@@ -48,6 +48,7 @@ const testPrimitivesStub = {
   IconPlusOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'plus', ...props }),
   IconRightUpOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'right-up', ...props }),
   IconSearchOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'search', ...props }),
+  IconTrashOutlineRegular: (props: Record<string, unknown>) => createElement('svg', { 'data-icon': 'trash', ...props }),
   Modal: ({
     open,
     title,
@@ -1695,9 +1696,12 @@ interface MountedCollections {
 async function mountCollectionsPanel(
   bundleMeta: readonly Record<string, unknown>[],
   answer: (body: Record<string, unknown>) => unknown,
-  { pluginManager, overviewBundles = [], ...options }: Parameters<typeof create>[1] & {
+  { pluginManager, overviewBundles = [], uninstall, translate = key => key, ...options }: Parameters<typeof create>[1] & {
     pluginManager?: Record<string, unknown>
     overviewBundles?: readonly Record<string, unknown>[]
+    /** Answers an uninstall request with the whole response payload, or throws to lose it. */
+    uninstall?: (packageName: unknown) => Promise<Record<string, unknown>>
+    translate?: (key: string, params?: Record<string, unknown>) => string
   } = {},
 ): Promise<MountedCollections> {
   const effects: Array<() => void> = []
@@ -1707,6 +1711,10 @@ async function mountCollectionsPanel(
     const path = String(url)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     requests.push({ path, ...body })
+    if (path === LOCAL_DEV_ROUTE && body.action === 'uninstall' && uninstall !== undefined) {
+      const payload = await uninstall(body.packageName)
+      return { status: payload.ok ? 200 : 409, async json() { return payload } } as unknown as Response
+    }
     const value = path === LOCAL_DEV_ROUTE
       ? { workspaceDir: '', workspaceDirValid: true, bundles: overviewBundles }
       : path === COLLECTIONS_ROUTE ? await answer(body) : undefined
@@ -1733,7 +1741,7 @@ async function mountCollectionsPanel(
       },
       configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
       locale: {
-        bind: () => (key: string) => key,
+        bind: () => translate,
         resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
         register: () => () => {},
         subscribe: () => () => {},
@@ -2266,6 +2274,129 @@ test('live switches refresh saved members and keep the editor search, selection,
     assert.deepEqual(payload.members, targets)
     assert.equal(payload.expectedRevision, 1)
     assert.equal(toggle(savedBundle()).props.disabled, false)
+  } finally {
+    close()
+  }
+})
+
+test('only disabled removable bundles offer uninstall, and removal waits for the dialog to be confirmed', async () => {
+  const bundle = (name: string, extra: Record<string, unknown> = {}) => ({
+    name, installed: true, enabled: false, official: false, removable: true, rows: [], meta: { title: `Title ${name}` }, ...extra,
+  })
+  const row = { rowId: 'one', entryId: 'live', moduleName: '@scope/one' }
+  const bundles = [
+    bundle('off'), bundle('git', { update: 'git' }), bundle('missing', { availability: 'missing' }), bundle('kit', { rows: [row] }),
+    bundle('on', { enabled: true }), bundle('fixed', { removable: false }), bundle('managed', { readOnlyReason: 'management-required' }),
+  ]
+  const overviewBundles = bundles.map(({ name, enabled, rows }) => ({
+    packageName: name, enabled, installed: true, manageable: name !== 'git', mode: 'npm', isAggregate: rows.length > 0,
+    members: rows.map(({ moduleName }) => ({ name: moduleName, available: true, mode: 'npm' })),
+  }))
+  const drop = (name: unknown) => {
+    for (const list of [bundles, overviewBundles] as Array<Array<Record<string, unknown>>>) {
+      list.splice(list.findIndex(item => (item.name ?? item.packageName) === name), 1)
+    }
+  }
+  let answer: (name: unknown) => Promise<Record<string, unknown>> = async () => { throw new Error('unexpected uninstall') }
+  const { view, requests, close } = await mountCollectionsPanel(bundles, () => ({ available: true, collections: [], catalog: [] }), {
+    overviewBundles, uninstall: name => answer(name),
+    translate: (key, params) => key === 'failedUninstall' ? `${key}(${params!.reason})` : key,
+  })
+  try {
+    const trash = () => view.root.findAll(node => node.type === 'button' && node.props['data-atlas-dev-uninstall'] !== undefined)
+    const names = () => trash().map(node => node.props['data-atlas-dev-uninstall'])
+    const button = (name: string) => trash().find(node => node.props['data-atlas-dev-uninstall'] === name)!
+    const item = (name: string) => view.root.findByProps({ 'data-atlas-dev-bundle': name })
+    const dialogs = () => view.root.findAll(node => node.type === 'div' && node.props.role === 'dialog')
+    const confirm = () => view.root.find(node => node.type === 'button' && node.props['data-atlas-dev-uninstall-confirm'] !== undefined)
+    const click = (node: ReactTestInstance) => act(async () => {
+      assert.ok(!node.props.disabled)
+      node.props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+    const toast = () => view.root.findAllByProps({ 'data-test-toast': '' }).map(textContent)
+    const removals = () => requests.filter(request => request.action === 'uninstall').map(request => request.packageName)
+
+    // Sources that cannot switch, missing files and whole aggregates qualify. Enabled, fixed and DSH-managed bundles do not.
+    assert.deepEqual(names(), ['off', 'git', 'missing', 'kit'])
+    assert.equal(button('off').props['aria-label'], 'uninstallLabel')
+    await click(view.root.findByProps({ 'data-atlas-dev-expand': 'kit' }))
+    assert.equal(trash().length, 4)
+
+    // Without DSH's removal permission the button is gone.
+    const Panel = view.root.type as never
+    await act(async () => {
+      view.update(createElement(Panel, { view: 'page', useRemoteAccess: (endpoint: string) => endpoint !== 'pluginManager/removeBundle' }))
+    })
+    assert.deepEqual(names(), [])
+    await act(async () => { view.update(createElement(Panel, { view: 'page', useRemoteAccess: () => true })) })
+
+    // Canceling sends nothing.
+    await click(button('off'))
+    assert.equal(dialogs().length, 1)
+    assert.equal(dialogs()[0]!.props['data-modal-title'], 'confirmUninstallTitle')
+    assert.match(textContent(dialogs()[0]!), /uninstallDescription/)
+    await click(dialogs()[0]!.findAllByType('button')[0]!)
+    assert.equal(dialogs().length, 0)
+    assert.deepEqual(removals(), [])
+
+    // While removal runs, the row says so and every other write waits.
+    const running = Promise.withResolvers<void>()
+    answer = async name => {
+      await running.promise
+      drop(name)
+      return { ok: true, value: { application: 'applied', changed: true } }
+    }
+    await click(button('off'))
+    await click(confirm())
+    assert.equal(dialogs().length, 0)
+    assert.deepEqual(removals(), ['off'])
+    assert.match(textContent(item('off')), /uninstalling/)
+    assert.doesNotMatch(textContent(item('git')), /uninstalling/)
+    assert.ok(trash().every(node => node.props.disabled))
+    assert.ok(view.root.findAllByProps({ role: 'switch' }).filter(node => node.type === 'button').every(node => node.props.disabled))
+    assert.equal(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.disabled, true)
+    await act(async () => {
+      running.resolve()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    assert.deepEqual(names(), ['git', 'missing', 'kit'])
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-bundle': 'off' }).length, 0)
+    assert.deepEqual(toast(), [])
+    assert.equal(button('git').props.disabled, false)
+
+    // DSH's own failure keeps the row; refused and lost requests name their reason too. All of them reread the list.
+    const attempt = async (reply: () => Promise<Record<string, unknown>>) => {
+      const reads = requests.filter(request => request.action === 'overview').length
+      answer = reply
+      await click(button('git'))
+      await click(confirm())
+      await settle()
+      assert.ok(requests.filter(request => request.action === 'overview').length > reads)
+      assert.equal(button('git').props.disabled, false)
+      return toast()
+    }
+    const labels: string[] = []
+    for (const reply of [
+      async () => ({ ok: true, value: { application: 'failed', error: { code: 'stop-profile' } } }),
+      async () => ({ ok: false, error: 'uninstall-unavailable', detail: 'git is enabled' }),
+      async () => ({ ok: false, error: 'busy' }),
+      async () => { throw new Error('connection lost') },
+    ]) labels.push(...await attempt(reply))
+    assert.deepEqual(labels, [
+      'reasonStopProfile', 'localDevError_uninstall-unavailable', 'localDevError_busy', 'connection lost',
+    ].map(reason => `Title git · failedUninstall(${reason})`))
+
+    // A removal that needs a restart still says so after its row is gone.
+    answer = async name => {
+      drop(name)
+      return { ok: true, value: { application: 'restart-required', changed: true, restartReason: 'no-hmr' } }
+    }
+    await click(button('git'))
+    await click(confirm())
+    await settle()
+    assert.deepEqual(names(), ['missing', 'kit'])
+    assert.deepEqual(toast(), ['Title git · restartNotice'])
   } finally {
     close()
   }

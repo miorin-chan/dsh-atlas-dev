@@ -7,6 +7,7 @@ import { apply as applyHost } from '../index.js'
 import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
 import { ATLAS_MANAGER_PACKAGE, LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
+import { OperationGate } from '../lib/operation-gate.js'
 import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion } from '../lib/registry-target.js'
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
@@ -147,6 +148,10 @@ test('validates local-dev IPC requests and rejects legacy or invalid inputs', ()
     action: 'inspect',
     packageName: '@miorin/a',
   })
+  assert.deepEqual(parseLocalDevRequest({ action: 'uninstall', packageName: '@miorin/a', mode: 'npm' }), {
+    action: 'uninstall',
+    packageName: '@miorin/a',
+  })
   assert.deepEqual(parseLocalDevRequest({ action: 'switch', packageName: 'alpha', mode: 'local' }), {
     action: 'switch',
     packageName: 'alpha',
@@ -178,6 +183,8 @@ test('validates local-dev IPC requests and rejects legacy or invalid inputs', ()
     { action: 'switch', packageName: 'alpha', mode: 'baseline' },
     { action: 'switch-member', packageName: '@miorin/agg', memberName: '../evil', mode: 'local' },
     { action: 'switch-member', packageName: '@miorin/agg', memberName: '@miorin/sub', mode: 'bundled' },
+    { action: 'uninstall' },
+    { action: 'uninstall', packageName: '../evil' },
     { action: 'set-self-mode', packageName: 'alpha', mode: 'local' },
     { action: 'set-members-mode', packageName: 'alpha', mode: 'bundled' },
     { action: 'reset-drift', packageName: '@miorin/a' },
@@ -476,6 +483,123 @@ test('supports parent-gated per-member local/npm switching, partial checkouts, a
     () => service.switchMember('@miorin/dsh-atlas-local-only', '@miorin/m-local-only', 'npm'),
     (err: unknown) => err instanceof LocalDevError && err.code === 'not-manageable',
   )
+})
+
+test('uninstalls only disabled removable bundles and rechecks them under the shared write gate', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-uninstall-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  mkdirSync(profileDir, { recursive: true })
+  const { manager, installed, ops } = createMemoryManager(profileDir, new Map())
+  const add = (name: string, extra: Partial<Parameters<typeof installed.set>[1]> = {}) => installed.set(name, {
+    name, version: '0.1.0', source: `${name}@0.1.0`, enabled: false, official: false, removable: true, update: 'registry', ...extra,
+  })
+  add(PACKAGE)
+  add('npm-off')
+  add('git-off', { source: 'git+https://example.com/repo.git#abc', update: 'git' })
+  add('turned-on', { enabled: true })
+  add('fixed', { removable: false })
+  add('official', { official: true })
+
+  let managed: string | undefined
+  let hold: Promise<void> | undefined
+  let failure: Awaited<ReturnType<PluginManagerLike['removeBundle']>> | undefined
+  const gate = new OperationGate()
+  const service = new LocalDevService({
+    manager: {
+      ...manager,
+      async listBundles() {
+        return (await manager.listBundles()).map(item => (
+          item.name === managed ? { ...item, readOnlyReason: 'management-required' as const } : item
+        ))
+      },
+      async removeBundle(name) {
+        await hold
+        return failure ?? manager.removeBundle(name)
+      },
+    },
+    profileDir,
+    getWorkspaceDir: () => '',
+    gate,
+  })
+  const refuses = async (name: string, code: string) => {
+    await assert.rejects(
+      () => service.uninstall(name),
+      (err: unknown) => err instanceof LocalDevError && err.code === code,
+    )
+    assert.equal(gate.busy, false)
+  }
+
+  await refuses(PACKAGE, 'protected')
+  await refuses('absent', 'not-installed')
+  // The dialog may have been confirmed after another window turned the bundle on.
+  for (const name of ['turned-on', 'fixed', 'official']) await refuses(name, 'uninstall-unavailable')
+  managed = 'npm-off'
+  await refuses('npm-off', 'uninstall-unavailable')
+  managed = undefined
+  assert.deepEqual(ops, [])
+
+  // DSH's failure reaches the caller unchanged, and the bundle can be tried again.
+  failure = { application: 'failed', changed: false, stage: 'remove', target: 'npm-off', error: { code: 'bundle-in-use' } }
+  assert.equal(await service.uninstall('npm-off'), failure)
+  assert.equal(installed.has('npm-off'), true)
+  assert.equal(gate.busy, false)
+  failure = undefined
+
+  // Source switches and collection batches share this gate, in both directions.
+  assert.equal(gate.tryEnter(), true)
+  await assert.rejects(
+    () => service.uninstall('npm-off'),
+    (err: unknown) => err instanceof LocalDevError && err.code === 'busy',
+  )
+  gate.leave()
+  const running = Promise.withResolvers<void>()
+  hold = running.promise
+  const removal = service.handle({ action: 'uninstall', packageName: 'npm-off' })
+  await assert.rejects(
+    () => service.switchSource('turned-on', 'npm'),
+    (err: unknown) => err instanceof LocalDevError && err.code === 'busy',
+  )
+  running.resolve()
+  assert.deepEqual(await removal, { application: 'applied', changed: true })
+
+  // A source that cannot switch can still be removed.
+  assert.equal((await service.inspectBundle('git-off')).unmanageableReason, 'unsupported-source')
+  await service.uninstall('git-off')
+  assert.deepEqual(ops, ['remove:npm-off', 'remove:git-off'])
+  assert.deepEqual([...installed.keys()], [PACKAGE, 'turned-on', 'fixed', 'official'])
+})
+
+test('uninstalling a local aggregate keeps checkouts and leaves its overlay for the next Host start', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-uninstall-overlay-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profiles', 'demo')
+  const workspaceDir = join(root, 'workspace')
+  mkdirSync(profileDir, { recursive: true })
+  const localAgg = join(workspaceDir, 'dsh-atlas-demo')
+  const localMember = join(workspaceDir, 'm-one')
+  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.2.0', {
+    patch: `- insert:\n    - id: m-one\n      name: "@miorin/m-one"\n    - id: dsh-atlas-demo\n      name: "@miorin/dsh-atlas-demo"\n`,
+    dependencies: { '@miorin/m-one': '0.1.0' },
+    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/m-one'] },
+  })
+  createBundleDir(localMember, '@miorin/m-one', '0.1.1')
+  const { manager, installed } = createMemoryManager(profileDir, new Map())
+  await manager.installBundle(`link:${localAgg}`, { enabled: false })
+  const createService = () => new LocalDevService({ manager, profileDir, getWorkspaceDir: () => workspaceDir })
+  const overlay = (await createService().switchSource('@miorin/dsh-atlas-demo', 'local')).activeOverlayDir!
+  assert.equal(existsSync(overlay), true)
+
+  // Uninstall can be this Host's first request, so startup cleanup must not mistake the live overlay for a leftover.
+  const service = createService()
+  await service.uninstall('@miorin/dsh-atlas-demo')
+  await service.overview()
+  assert.equal(installed.size, 0)
+  assert.equal(existsSync(overlay), true)
+
+  await createService().overview()
+  assert.equal(existsSync(overlay), false)
+  for (const dir of [localAgg, localMember]) assert.equal(existsSync(join(dir, 'package.json')), true)
 })
 
 test('restores previous bundle and cleans failed overlays on switch failure', async t => {

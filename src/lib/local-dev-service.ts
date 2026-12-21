@@ -15,6 +15,7 @@ import {
   LocalDevError,
   NPM_REGISTRY,
   PACKAGE,
+  canUninstall,
   packageBasename,
   type BundleLocalDevStatus,
   type LocalDevOverview,
@@ -194,7 +195,7 @@ export class LocalDevService {
     await this.startupGcPromise
   }
 
-  async handle(request: LocalDevRequest): Promise<LocalDevOverview | BundleLocalDevStatus> {
+  async handle(request: LocalDevRequest): Promise<LocalDevOverview | BundleLocalDevStatus | ChangeResult> {
     switch (request.action) {
       case 'overview':
         return this.overview()
@@ -204,6 +205,8 @@ export class LocalDevService {
         return this.switchSource(request.packageName, request.mode)
       case 'switch-member':
         return this.switchMember(request.packageName, request.memberName, request.mode)
+      case 'uninstall':
+        return this.uninstall(request.packageName)
     }
   }
 
@@ -460,6 +463,26 @@ export class LocalDevService {
         targetVersion,
         overlay,
       })
+    } finally {
+      this.gate.leave()
+    }
+  }
+
+  /** Recheck the live bundle under the shared gate, then hand DSH's own removal result back to the caller. */
+  async uninstall(packageName: string): Promise<ChangeResult> {
+    if (packageName === PACKAGE) throw new LocalDevError('protected', `${PACKAGE} cannot uninstall itself`)
+    if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
+    try {
+      const bundles = await this.options.manager.listBundles()
+      // Run startup GC first. Modules this process loaded may still resolve through the overlay removed below,
+      // so that overlay stays until the next local switch or Host restart.
+      await this.ensureStartupGc(bundles)
+      const bundle = bundles.find(item => item.name === packageName && item.installed)
+      if (!bundle) throw new LocalDevError('not-installed', packageName)
+      if (!canUninstall(bundle)) {
+        throw new LocalDevError('uninstall-unavailable', `${packageName} is enabled or cannot be removed from this profile`)
+      }
+      return await this.options.manager.removeBundle(packageName)
     } finally {
       this.gate.leave()
     }
