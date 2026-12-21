@@ -2320,6 +2320,10 @@ test('only disabled removable bundles offer uninstall, and removal waits for the
     // Sources that cannot switch, missing files and whole aggregates qualify. Enabled, fixed and DSH-managed bundles do not.
     assert.deepEqual(names(), ['off', 'git', 'missing', 'kit'])
     assert.equal(button('off').props['aria-label'], 'uninstallLabel')
+    // It sits before the source control, so that control stays aligned with rows that have no trash button.
+    const order = item('off').findAll(node => typeof node.type === 'string')
+    const sourceIndex = order.findIndex(node => node.props['data-segment-value'] === 'npm')
+    assert.ok(sourceIndex > 0 && order.indexOf(button('off')) < sourceIndex)
     await click(view.root.findByProps({ 'data-atlas-dev-expand': 'kit' }))
     assert.equal(trash().length, 4)
 

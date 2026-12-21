@@ -36,7 +36,7 @@ if any snapshots are stale.
 Use the switch beside a bundle or plugin in the installed list or an expanded collection to turn it on or off.
 Enable the bundle first to switch one of its plugins.
 These switches work with both npm and local sources.
-To uninstall a bundle, turn it off, then click the red trash button beside its switch and confirm.
+To uninstall a bundle, turn it off, then click the red trash button to the left of **npm / Local** and confirm.
 Local source files are kept. An aggregate bundle can only be uninstalled as a whole.
 
 At the bottom of the panel, **Plugin collections → New collection** has its own search by name or ID.

@@ -304,17 +304,6 @@ export function apply(ctx: ClientContext): void {
                 {t(status.overlayStale && !status.members.some(m => m.mode !== 'local') ? 'rebuildLocalOverlay' : 'switchAllToLocal')}
               </Button>
             )}
-            <SourceSegmentedControl
-              id={`${idPrefix}-source`}
-              value={status.mode}
-              label={t('sourceControlLabel', { name: title })}
-              disabled={busy || !canSwitch}
-              npmDisabled={status.mode === 'local' && !status.canSwitchToNpm}
-              localDisabled={status.mode === 'npm' && !status.canSwitchToLocal}
-              localTitle={status.mode === 'npm' ? status.localCheckoutIssue : undefined}
-              t={t}
-              onChange={next => onAction({ action: 'switch', packageName: status.packageName, mode: next })}
-            />
             {canRemove && bundleInfo && canUninstall(bundleInfo) && (
               <UninstallButton
                 packageName={status.packageName}
@@ -329,6 +318,17 @@ export function apply(ctx: ClientContext): void {
                 }}
               />
             )}
+            <SourceSegmentedControl
+              id={`${idPrefix}-source`}
+              value={status.mode}
+              label={t('sourceControlLabel', { name: title })}
+              disabled={busy || !canSwitch}
+              npmDisabled={status.mode === 'local' && !status.canSwitchToNpm}
+              localDisabled={status.mode === 'npm' && !status.canSwitchToLocal}
+              localTitle={status.mode === 'npm' ? status.localCheckoutIssue : undefined}
+              t={t}
+              onChange={next => onAction({ action: 'switch', packageName: status.packageName, mode: next })}
+            />
             {toggle}
           </div>
         </div>
