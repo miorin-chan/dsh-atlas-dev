@@ -11,7 +11,7 @@
 
 - `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，不纳入任何模块化改良计划聚合包（也不纳入 `dsh-atlas-atlas`）。
 - 「开发」通过 `plugins.tab` 注册，ID 为 `dsh-atlas-dev`，顺序值为 `-800`，保留用户选择的默认页签。
-  插件自带[页签排序适配](../src/client/tab-order.tsx)，与搜索、模块插件共用 `shell.overlay` 的一个位置。
+  插件自带[页签排序适配](../src/client/tab-order.tsx)，与万物、模块和页签排序插件共用 `shell.overlay` 的一个位置。
   单独启用时，「开发」仍排在「已安装」之前。
   该页签与 `plugins.bundle.config` 的 `page` 视图共用 `DevPanel`。
   [通用页签组件](../src/client/plugin-tab.tsx)负责注册页签和渲染纯文字标题。
