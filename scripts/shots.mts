@@ -1,14 +1,12 @@
 import { addSiblingPlugin, clickControl, openPackage, q, revealTarget, type Pilot } from '@miorin/dsh-plugin-shots'
 
 const panel = q('[data-atlas-dev-panel]')
-const mobile = '@miorin/dsh-atlas-mobile'
-const toggle = q(`[data-atlas-dev-expand="${mobile}"]`)
 const managerDetail = q('[data-plugin-detail="@miorin/dsh-atlas-atlas"]')
 const shortcut = q('[data-atlas-dev-shortcut]')
 
 const pilot: Pilot = {
   async seed(fixture) {
-    for (const bundle of ['dsh-atlas-mobile', 'dsh-atlas-atlas', 'dsh-atlas-workspace']) await addSiblingPlugin(fixture, bundle)
+    for (const bundle of ['dsh-atlas-atlas', 'dsh-workspace-switcher', 'dsh-plugin-search']) await addSiblingPlugin(fixture, bundle)
   },
   scenes: [{
     id: 'entry',
@@ -34,24 +32,14 @@ const pilot: Pilot = {
         await page.waitFor(`Boolean(${q('[data-plugin-detail="@miorin/dsh-atlas-dev"]')})`)
       }
       await openPackage(page, '@miorin/dsh-atlas-dev')
-      await page.waitFor(`(${toggle})?.getAttribute('aria-expanded') === 'false'`)
-      await clickControl(page, toggle, 'Mobile Atlas development sources')
       const witness = await page.waitFor(`(() => {
         const el = (${panel});
-        const toggle = (${toggle});
-        const row = toggle?.closest('[data-atlas-dev-bundle]');
-        const membersBody = row?.querySelector('[data-atlas-dev-members-body]');
-        const members = [...(membersBody?.querySelectorAll('[data-local-dev-member]') ?? [])].map(member => ({
-          name: member.getAttribute('data-local-dev-member'),
-          source: member.getAttribute('data-local-dev-member-mode'),
-          selection: member.querySelector('[aria-checked="true"], [aria-selected="true"], [data-state="checked"]')?.innerText.trim(),
-          text: member.innerText.trim(),
+        const rows = [...(el?.querySelectorAll('[data-atlas-dev-bundle]') ?? [])].map(row => ({
+          bundle: row.getAttribute('data-atlas-dev-bundle'),
+          source: row.getAttribute('data-local-dev-mode'),
         }));
-        if (toggle?.getAttribute('aria-expanded') !== 'true' || row?.getAttribute('data-local-dev-mode') !== 'local'
-          || members.length !== 3 || members.some(member => !member.text)) return false;
-        return { heading: el.querySelector('h4').innerText, bundle: row.getAttribute('data-atlas-dev-bundle'),
-          source: row.getAttribute('data-local-dev-mode'), count: toggle.querySelector('.dsh-atlas-dev-count')?.innerText,
-          expanded: toggle.getAttribute('aria-expanded'), members };
+        if (!el || rows.length < 3 || rows.some(row => row.source !== 'local')) return false;
+        return { heading: el.querySelector('h4')?.innerText, rows };
       })()`)
       await revealTarget(page, panel)
       return { finder: panel, padding: 18, isolate: true, witness }
