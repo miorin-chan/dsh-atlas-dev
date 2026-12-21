@@ -55,7 +55,7 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，不按插件系列筛选。
   父包处于 npm 模式时，成员只显示来源并提示先切换父包。
   `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
-  三个插槽均以 `@miorin/dsh-atlas-dev` 注册，详情徽章仍与 `@miorin/dsh-local-plugin-reload` 联动。
+  三个插槽均以 `@miorin/dsh-atlas-dev` 注册。
 - **运行期退槽与长帧显影**：由 `src/client/plugin-catalog.ts` 与 `src/client/runtime-diagnostics.ts` 按
   「原始采集 → 已安装目录归属 → 纯投影与确认水位」三层解耦实现，仅依赖公开的 `ctx.slots.onEntryError()`、
   `ctx.slots.snapshot()`、可选 `ctx.get('modules')`（含 `importError()` 与 `entries.state` 激活失败及热

@@ -11,7 +11,6 @@ import {
 import { isPackageName, LocalDevError } from './local-dev-types.js'
 
 const EXCLUDED_ENTRIES = new Set(['node_modules', '.git', '.cordis'])
-// Keep this path layout aligned with ATLAS_OVERLAY_PATH in @miorin/dsh-local-plugin-reload.
 const OVERLAYS_SUBPATH = join('dsh-atlas-local-dev', 'overlays')
 
 function isMissing(error: unknown): boolean {
