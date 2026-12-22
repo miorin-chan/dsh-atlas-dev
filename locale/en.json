@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Development Modular Improvement Plan",
-    "description": "Switch installed bundles and aggregate sub-plugins between npm and local workspace checkouts.",
-    "detail": "docs/DETAIL.en.md"
+    "description": "For plugin developers: switch installed plugins between their npm release and your local checkout.",
+    "detail": "docs/DETAIL.md"
   }
 }

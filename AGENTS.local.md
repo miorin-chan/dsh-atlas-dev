@@ -31,9 +31,8 @@ It must remain independent of other Atlas bundles so it can switch them without 
   the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
   [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and its editor dialog;
   [src/client/collection-switch.tsx](src/client/collection-switch.tsx) holds the three-state switch and its gestures.
-- Keep the plugin detail page short.
-  Set `meta.title` and `meta.description` in `locale/*.json` for the DSH interface language.
-  Use `meta.detail` in each locale (`docs/DETAIL.<lang>.md`) to explain first-run setup.
+- Keep the plugin page to a short `meta.description` plus one image and a guide link in `docs/DETAIL.md` (English)
+  and `docs/DETAIL.zh.md` (Chinese); other locales fall back to English.
 
 ## Language
 

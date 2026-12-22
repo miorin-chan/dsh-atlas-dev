@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Modularer Verbesserungsplan für die Entwicklung",
-    "description": "Installierte Pakete und Aggregat-Unterplugins zwischen npm und lokalen Arbeitskopien umschalten.",
-    "detail": "docs/DETAIL.de.md"
+    "description": "Für Plugin-Entwickler: Wechseln Sie installierte Plugins zwischen npm-Version und lokalem Quellcode."
   }
 }

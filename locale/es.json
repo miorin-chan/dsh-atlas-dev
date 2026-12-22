@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Plan de mejora modular de desarrollo",
-    "description": "Alterna paquetes instalados y subplugins de agregados entre npm y repositorios locales.",
-    "detail": "docs/DETAIL.es.md"
+    "description": "Para quienes desarrollan complementos: alterne los complementos instalados entre la versión de npm y su código local."
   }
 }

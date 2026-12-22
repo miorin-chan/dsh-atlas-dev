@@ -232,14 +232,15 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     assert.equal(tabLabel(), localized.devTab, language)
     assert.deepEqual(Object.keys(localized).sort(), Object.keys(labels.en).sort(), language)
     const { meta } = JSON.parse(readFileSync(new URL(`../locale/${language}.json`, import.meta.url), 'utf8')) as {
-      meta: { title: string; description: string; detail: string }
+      meta: { title: string; description: string; detail?: string }
     }
     assert.ok(meta.title.length > 0, language)
     assert.equal(localized.devBundleTitle, meta.title, language)
     assert.ok(meta.description.length > 0, language)
     assert.equal(localized.devBundleDescription, meta.description, language)
-    assert.equal(meta.detail, `docs/DETAIL.${language}.md`, language)
-    assert.equal(existsSync(new URL(`../${meta.detail}`, import.meta.url)), true, meta.detail)
+    const detail = language === 'en' ? 'docs/DETAIL.md' : language === 'zh' ? 'docs/DETAIL.zh.md' : undefined
+    assert.equal(meta.detail, detail, language)
+    if (detail !== undefined) assert.equal(existsSync(new URL(`../${detail}`, import.meta.url)), true, detail)
     if (language === 'zh') assert.equal(meta.title, '开发模块化改良计划')
     if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }

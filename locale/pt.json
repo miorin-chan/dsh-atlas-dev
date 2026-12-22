@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Plano de melhoria modular de desenvolvimento",
-    "description": "Alterne pacotes instalados e subplugins de agregados entre npm e repositórios locais.",
-    "detail": "docs/DETAIL.pt.md"
+    "description": "Para quem desenvolve plug-ins: alterne os plug-ins instalados entre a versão do npm e o seu código local."
   }
 }
