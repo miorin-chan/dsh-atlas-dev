@@ -2,7 +2,7 @@
   "name": "@miorin/dsh-atlas-dev",
   "version": "0.1.2",
   "license": "MIT",
-  "description": "Switch installed bundles and aggregate sub-plugins between npm and local workspace checkouts.",
+  "description": "Switch installed bundles between npm and local workspace checkouts.",
   "type": "module",
   "keywords": [
     "deepseek-harness",
@@ -55,9 +55,6 @@
         "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
-  },
-  "dependencies": {
-    "yaml": "2.9.1"
   },
   "scripts": {
     "build": "npm run build:tools && node scripts/build.mjs",

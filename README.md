@@ -2,12 +2,11 @@
 
 [简体中文](README.zh.md)
 
-Switch installed DeepSeek Harness bundles and aggregate sub-plugins between npm
-and local workspace checkouts without modifying source trees.
+Switch installed DeepSeek Harness bundles between npm and local workspace checkouts without modifying source trees.
 In **Plugins → Add plugin**, select this directory or install `@miorin/dsh-atlas-dev` in a developer profile.
 
 Because `@miorin/dsh-atlas-dev` stays independent of other Atlas plugins, it protects only itself
-and can switch other Atlas bundles as well as aggregate or standalone profile bundles.
+and can switch every other third-party bundle in the profile, including other Atlas plugins.
 
 Open **Plugins → Dev** to manage sources, plugin collections and runtime diagnostics.
 Enabling this plugin keeps your default tab unchanged.
@@ -16,25 +15,20 @@ The same controls remain available on the plugin's detail page from **Installed*
 
 Save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
 and use **npm / Local** in this panel or at the top of any manageable plugin detail page.
-For local aggregate bundles, use the member list or the top of a sub-plugin detail page
-to switch individual sub-plugins between local checkouts and bundled npm dependencies via managed overlays
-under `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/`.
+A bundle has one source, even when it contains several components.
 
-On hosts with hot reload, Atlas Dev maintains links for nested local members and removes them when disabled.
-After rebuilding a member, use Plugin Manager to reapply its enabled state so the Host checks for changes.
-The Client may update first. Refreshing the page alone does not reload Host code.
-
-Use the search box below the workspace path to find installed bundles and sub-plugins by name, feature, package or ID.
+Use the search box below the workspace path to find installed bundles by name, feature, package or ID.
+The name or ID of a component also finds the bundle that contains it.
 Choose **Enabled** or **Disabled** to narrow the results.
-Bundles expand to show matching sub-plugins. Press **Esc** in the search box to clear the text.
-Choose **All** with an empty query to restore the previous list and show the batch rebuild button again
-if any snapshots are stale.
+Press **Esc** in the search box to clear the text.
+Choose **All** with an empty query to restore the full list.
 
-Use the switch beside a bundle or plugin in the installed list or an expanded collection to turn it on or off.
+Use the switch beside a bundle in the installed list, or beside a member
+of an expanded collection, to turn it on or off.
 Enable the bundle first to switch one of its plugins.
 These switches work with both npm and local sources.
 To uninstall a bundle, turn it off, then click the red trash button to the left of **npm / Local** and confirm.
-Local source files are kept. An aggregate bundle can only be uninstalled as a whole.
+Local source files are kept. A bundle with several components can only be uninstalled as a whole.
 
 At the bottom of the panel, **Plugin collections → New collection** has its own search by name or ID.
 Click a name to add or remove a member. Use the arrow to see individual plugins.
@@ -62,12 +56,12 @@ Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls 
 
 ## Screenshots
 
-In **Development Modular Improvement Plan**, the **Mobile Modular Improvement Plan** is linked locally
-while its three members use npm.
+**Development Modular Improvement Plan** lists the installed bundles.
+All three in the picture use local source.
 The screenshots show the Chinese UI.
 
-<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png">
-<img width="798" alt="Locally linked Mobile Modular Improvement Plan with three members sourced from npm"
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
+width="798" alt="Three bundles linked to local source, each with a source control and an on/off switch"
 src="docs/assets/screenshots/main-light.png"> </picture>
 
 [Selecting and switching collection members](docs/assets/screenshots/collection-switches.png)

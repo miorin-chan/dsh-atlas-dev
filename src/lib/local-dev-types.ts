@@ -20,18 +20,6 @@ export function normalizeWorkspaceDir(input: string | undefined): string | undef
   return trimmed.replace(/[\\/]+$/, '') || '/'
 }
 
-export interface MemberLocalStatus {
-  readonly name: string
-  readonly checkoutDir: string
-  readonly available: boolean
-  readonly bundledAvailable: boolean
-  readonly mode: SourceMode
-  readonly canSwitchToLocal: boolean
-  readonly canSwitchToNpm: boolean
-  readonly version?: string
-  readonly issue?: string
-}
-
 export type UnmanageableReason =
   | 'self'
   | 'official'
@@ -45,8 +33,6 @@ export interface BundleLocalDevStatus {
   readonly installed: boolean
   readonly enabled: boolean
   readonly official: boolean
-  readonly isAggregate: boolean
-  readonly aggregateVersion?: number
   readonly manageable: boolean
   readonly unmanageableReason?: UnmanageableReason
   readonly mode: SourceMode
@@ -58,10 +44,6 @@ export interface BundleLocalDevStatus {
   readonly localCheckoutAvailable: boolean
   readonly localCheckoutVersion?: string
   readonly localCheckoutIssue?: string
-  readonly members: readonly MemberLocalStatus[]
-  readonly membersReady: boolean
-  readonly activeOverlayDir?: string
-  readonly overlayStale?: boolean
   readonly restartRequired?: boolean
 }
 
@@ -90,7 +72,6 @@ export type LocalDevErrorCode =
   | 'not-manageable'
   | 'missing-checkout'
   | 'invalid-checkout'
-  | 'overlay-failed'
   | 'switch-failed'
   | 'uninstall-unavailable'
 
@@ -108,7 +89,6 @@ export type LocalDevRequest =
   | { readonly action: 'overview' }
   | { readonly action: 'inspect'; readonly packageName: string }
   | { readonly action: 'switch'; readonly packageName: string; readonly mode: SourceMode }
-  | { readonly action: 'switch-member'; readonly packageName: string; readonly memberName: string; readonly mode: SourceMode }
   | { readonly action: 'uninstall'; readonly packageName: string }
 
 export type LocalDevResponse<T = unknown> =
@@ -131,7 +111,7 @@ export function parseLocalDevRequest(raw: unknown): LocalDevRequest {
     throw new LocalDevError('invalid-request', 'Expected JSON object')
   }
   const input = raw as Record<string, unknown>
-  const { action, packageName, memberName, mode } = input
+  const { action, packageName, mode } = input
   if (action === 'overview') return { action }
   if (!isPackageName(packageName)) {
     throw new LocalDevError('invalid-request', 'Valid packageName is required')
@@ -141,9 +121,6 @@ export function parseLocalDevRequest(raw: unknown): LocalDevRequest {
   }
   if (action === 'switch' && (mode === 'npm' || mode === 'local')) {
     return { action, packageName, mode }
-  }
-  if (action === 'switch-member' && isPackageName(memberName) && (mode === 'npm' || mode === 'local')) {
-    return { action, packageName, memberName, mode }
   }
   throw new LocalDevError('invalid-request', `Unsupported action or mode: ${JSON.stringify(action)}`)
 }

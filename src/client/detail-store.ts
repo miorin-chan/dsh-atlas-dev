@@ -1,12 +1,12 @@
 import type { BundleLocalDevStatus, LocalDevErrorCode, LocalDevRequest } from '../lib/local-dev-types.js'
 import { inspectBundleLocalDev, requestLocalDev } from './local-dev-api.js'
 
-export type SwitchRequest = Extract<LocalDevRequest, { action: 'switch' | 'switch-member' }>
+type SwitchRequest = Extract<LocalDevRequest, { action: 'switch' }>
 type DetailError = { readonly error: LocalDevErrorCode; readonly detail?: string }
 
 interface DetailSnapshot {
   readonly status?: BundleLocalDevStatus
-  readonly workingMember?: string | null
+  readonly working?: boolean
   readonly inspectError?: DetailError
   readonly switchError?: DetailError
   readonly restartRequired?: boolean
@@ -31,13 +31,13 @@ export function createDetailStore(onSwitched: (packageName: string) => void) {
   }
 
   function release(packageName: string, entry: Entry) {
-    if (entry.listeners.size > 0 || entry.snapshot.workingMember !== undefined) return
+    if (entry.listeners.size > 0 || entry.snapshot.working) return
     entry.inspection?.abort()
     entries.delete(packageName)
   }
 
   async function inspect(packageName: string, entry: Entry) {
-    if (entry.snapshot.workingMember !== undefined || entry.listeners.size === 0) return
+    if (entry.snapshot.working || entry.listeners.size === 0) return
     entry.inspection?.abort()
     const controller = new AbortController()
     entry.inspection = controller
@@ -77,12 +77,12 @@ export function createDetailStore(onSwitched: (packageName: string) => void) {
     async switchSource(request: SwitchRequest): Promise<void> {
       const { packageName } = request
       const entry = entries.get(packageName)
-      if (entry === undefined || entry.snapshot.workingMember !== undefined) return
+      if (entry === undefined || entry.snapshot.working) return
       entry.inspection?.abort()
       entry.inspection = undefined
       publish(entry, {
         ...entry.snapshot,
-        workingMember: request.action === 'switch-member' ? request.memberName : null,
+        working: true,
         switchError: undefined,
       })
       const result = await requestLocalDev<BundleLocalDevStatus>(request)
@@ -93,7 +93,7 @@ export function createDetailStore(onSwitched: (packageName: string) => void) {
         })
         onSwitched(packageName)
       } else {
-        publish(entry, { ...entry.snapshot, workingMember: undefined, switchError: result })
+        publish(entry, { ...entry.snapshot, working: false, switchError: result })
         void inspect(packageName, entry)
       }
       release(packageName, entry)

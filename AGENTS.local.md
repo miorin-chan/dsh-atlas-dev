@@ -8,7 +8,7 @@ Where the two conflict, this file wins.
 ## Scope
 
 This bundle provides local-development source switching between npm releases and local workspace checkouts
-for DSH plugins and aggregate bundles, plus profile-scoped named plugin collections with three-state batch enablement.
+for DSH plugin bundles, plus profile-scoped named plugin collections with three-state batch enablement.
 It must remain independent of other Atlas bundles so it can switch them without circular self-replacement.
 
 ## Project documentation
@@ -23,9 +23,8 @@ It must remain independent of other Atlas bundles so it can switch them without 
 - `CHANGELOG.md` records changes by version.
   Keep progress, schedules, and debugging notes in task records.
   Before closing a task, update the product design with approved decisions and link back to it.
-- [src/lib/local-dev-service.ts](src/lib/local-dev-service.ts)
-  and [src/lib/overlay-builder.ts](src/lib/overlay-builder.ts) implement stateless local/npm switching
-  and per-member overlay assembly under `<profileDir>/dsh-atlas-local-dev/overlays/`.
+- [src/lib/local-dev-service.ts](src/lib/local-dev-service.ts) implements stateless local/npm switching
+  for whole bundles.
 - [src/lib/collection-types.ts](src/lib/collection-types.ts), [src/lib/collection-store.ts](src/lib/collection-store.ts)
   and [src/lib/collection-service.ts](src/lib/collection-service.ts) implement collection validation,
   the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
@@ -68,15 +67,14 @@ It must remain independent of other Atlas bundles so it can switch them without 
 - Serialize collection mutations and source transitions through the shared `OperationGate`;
   batch collection operations are made of independent native calls, so report partial results
   and never claim transactional rollback.
-- Never write synthetic overlays into the user's source checkout;
-  synthesize overlays only inside `<profileDir>/dsh-atlas-local-dev/overlays/`.
+- Link a local bundle straight to its checkout, and never write into the user's source checkout.
 - Always pass `PREK_HOME="${TMPDIR:?}/prek-dsh"` when committing inside the sandbox.
 
 ## Verification
 
 - Follow the commands in [docs/README.md](docs/README.md#本地安装与开发检查).
 - From the workspace root, run `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`.
-- Verify unit tests (`test/overlay-builder.test.mts`, `test/local-dev-service.test.mts`,
+- Verify unit tests (`test/local-dev-service.test.mts`, `test/bundle-search.test.mts`,
   `test/collection-service.test.mts`, `test/collection-host.test.mts`) and client tests (`test/client.test.mts`).
 - Feature screenshots are defined in `scripts/shots.mts` and captured
   with [`@miorin/dsh-plugin-shots`](https://github.com/miorin-chan/dsh-plugin-shots) (`npx @miorin/dsh-plugin-shots`,

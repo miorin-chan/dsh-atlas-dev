@@ -15,7 +15,6 @@ import {
 } from '../lib/collection-types.js'
 import { LocalDevService } from '../lib/local-dev-service.js'
 import { LOCAL_DEV_ROUTE, LocalDevError, parseLocalDevRequest } from '../lib/local-dev-types.js'
-import { trackMemberLinks } from '../lib/member-hmr.js'
 import { OperationGate } from '../lib/operation-gate.js'
 
 // @deepseek-ai/dsh-app-boot@0.2.2-rc.5 exposes ctx.profileContext.dir and installAnchor on Host profiles.
@@ -52,15 +51,6 @@ function warn(ctx: Context, message: string): void {
 }
 
 export function apply(ctx: Context, config: Configuration): void {
-  ctx.inject(['profileContext', 'hmr'], scope => {
-    scope.effect(() => {
-      const links = trackMemberLinks(scope.profileContext.dir, () => config.localWorkspaceDir.get(), message => warn(ctx, message))
-      scope.on('app-boot/config-reload', links.refresh)
-      scope.on('plugin-manager/changed', links.refresh)
-      return links.dispose
-    }, 'dsh-atlas-dev: local member Host reload')
-  })
-
   ctx.inject(['settings'], scope => {
     scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
   })

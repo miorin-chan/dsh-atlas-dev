@@ -68,8 +68,7 @@ SOFTWARE.
 
 ## Adapted Sources
 
-- The collapse-all inward chevron icon mirrors `IconChevronsUpDownOutlineMedium`,
-  and the three-state collection switch adapts the track, thumb, colors, focus ring,
+- The three-state collection switch adapts the track, thumb, colors, focus ring,
   disabled dimming of `Switch` (`src/client/Switch.tsx`, `Switch.module.css`),
   and indeterminate dash of `Checkbox` from `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.3` (MIT License,
   Copyright (c) 2026 DeepSeek, text above).

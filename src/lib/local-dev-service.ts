@@ -1,12 +1,10 @@
 import type { BundleInfo, ChangeResult, InstallBundleOptions, PluginSpecInspection } from '@deepseek-ai/dsh-plugin-manager'
-import { realpath, rm } from 'node:fs/promises'
-import { isAbsolute, join, sep } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import {
   inspectSiblingCheckout,
-  isInside,
   readCheckedBundle,
   resolveBundleRootFromInfo,
-  resolveInstalledDependency,
   validateWorkspaceDir,
   type CheckedBundle,
 } from './bundle-inspector.js'
@@ -19,19 +17,9 @@ import {
   type BundleLocalDevStatus,
   type LocalDevOverview,
   type LocalDevRequest,
-  type MemberLocalStatus,
   type SourceMode,
   type UnmanageableReason,
 } from './local-dev-types.js'
-import {
-  buildLocalOverlay,
-  gcOverlays,
-  gcUnreferencedOverlays,
-  isManagedOverlayDir,
-  isOverlayStale,
-  verifyOverlay,
-  type BuiltOverlay,
-} from './overlay-builder.js'
 import {
   readDshRuntimeVersion,
   resolveRegistryInstallSpec,
@@ -90,14 +78,6 @@ async function sameSpec(a: string | undefined, b: string | undefined): Promise<b
   }
 }
 
-function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size) return false
-  for (const item of a) {
-    if (!b.has(item)) return false
-  }
-  return true
-}
-
 function isAccepted(result: ChangeResult): boolean {
   return result.error === undefined && (result.application === 'applied' || result.application === 'restart-required')
 }
@@ -106,90 +86,16 @@ function changeDiagnostic(result: ChangeResult): string {
   return result.error?.diagnostic ?? result.warnings?.join('\n') ?? result.application
 }
 
-async function isMemberLocalPath(
-  resolvedRoot: string,
-  realWorkspaceDir: string | undefined,
-  memberName: string,
-): Promise<boolean> {
-  const realResolved = await realpath(resolvedRoot).catch(() => resolvedRoot)
-  if (realWorkspaceDir !== undefined) {
-    const expected = join(realWorkspaceDir, packageBasename(memberName))
-    const realExpected = await realpath(expected).catch(() => expected)
-    return realResolved === realExpected
-  }
-  return !realResolved.split(sep).includes('node_modules')
-}
-
-async function resolveBundledMemberRoot(
-  localAggregateRoot: string,
-  memberName: string,
-  realWorkspaceDir: string | undefined,
-  realProfileDir: string,
-): Promise<string | undefined> {
-  const resolved = await resolveInstalledDependency(localAggregateRoot, memberName)
-  if (resolved === undefined) return undefined
-  if (isInside(realProfileDir, resolved)) return undefined
-  if (await isMemberLocalPath(resolved, realWorkspaceDir, memberName)) return undefined
-  return resolved
-}
-
-async function allMembersAvailableLocally(workspaceDir: string, plugins: readonly string[]): Promise<boolean> {
-  for (const memberName of plugins) {
-    try {
-      await inspectSiblingCheckout(workspaceDir, memberName)
-    } catch {
-      return false
-    }
-  }
-  return true
-}
-
-async function readInstalledLocalMembers(
-  installedRoot: string,
-  plugins: readonly string[],
-  realWorkspaceDir: string | undefined,
-): Promise<Set<string>> {
-  const local = new Set<string>()
-  for (const memberName of plugins) {
-    const resolved = await resolveInstalledDependency(installedRoot, memberName)
-    if (resolved !== undefined && await isMemberLocalPath(resolved, realWorkspaceDir, memberName)) {
-      local.add(memberName)
-    }
-  }
-  return local
-}
-
 function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus): number {
   if (a.packageName === b.packageName) return 0
-  if (a.isAggregate !== b.isAggregate) return a.isAggregate ? -1 : 1
   return a.packageName < b.packageName ? -1 : 1
 }
 
 export class LocalDevService {
-  private startupGcPromise: Promise<void> | undefined
   private readonly gate: OperationGate
 
   constructor(private readonly options: LocalDevServiceOptions) {
     this.gate = options.gate ?? new OperationGate()
-  }
-
-  private async ensureStartupGc(installedBundles: readonly BundleInfo[]): Promise<void> {
-    if (this.startupGcPromise !== undefined) {
-      await this.startupGcPromise
-      return
-    }
-    this.startupGcPromise = (async () => {
-      const activeDirs = new Set<string>()
-      for (const bundle of installedBundles) {
-        if (!bundle.installed) continue
-        const localPath = localPathOf(bundle.source)
-        if (localPath !== undefined) {
-          activeDirs.add(await realpath(localPath).catch(() => localPath))
-        }
-      }
-      await gcUnreferencedOverlays(this.options.profileDir, activeDirs).catch(() => {})
-    })()
-    await this.startupGcPromise
   }
 
   async handle(request: LocalDevRequest): Promise<LocalDevOverview | BundleLocalDevStatus | ChangeResult> {
@@ -200,8 +106,6 @@ export class LocalDevService {
         return this.inspectBundle(request.packageName)
       case 'switch':
         return this.switchSource(request.packageName, request.mode)
-      case 'switch-member':
-        return this.switchMember(request.packageName, request.memberName, request.mode)
       case 'uninstall':
         return this.uninstall(request.packageName)
     }
@@ -220,7 +124,6 @@ export class LocalDevService {
     }
 
     const installedBundles = await this.options.manager.listBundles()
-    await this.ensureStartupGc(installedBundles)
     const bundles: BundleLocalDevStatus[] = []
     for (const bundle of installedBundles) {
       if (!bundle.installed || bundle.official || bundle.name === PACKAGE) continue
@@ -238,7 +141,6 @@ export class LocalDevService {
 
   async inspectBundle(packageName: string, restartRequired = false): Promise<BundleLocalDevStatus> {
     const bundles = await this.options.manager.listBundles()
-    await this.ensureStartupGc(bundles)
     const bundle = bundles.find(item => item.name === packageName && item.installed)
     let realWorkspaceDir: string | undefined
     const rawWorkspace = this.options.getWorkspaceDir().trim()
@@ -253,80 +155,22 @@ export class LocalDevService {
     if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
     try {
       const bundles = await this.options.manager.listBundles()
-      await this.ensureStartupGc(bundles)
       const bundle = bundles.find(item => item.name === packageName && item.installed)
       if (!bundle) throw new LocalDevError('not-installed', packageName)
       this.assertManageable(bundle)
 
       const currentMode: SourceMode = isLocalSource(bundle) ? 'local' : 'npm'
 
+      if (currentMode === mode) return await this.inspectBundle(packageName)
+
       if (mode === 'local') {
         const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
         const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
-
-        if (currentMode === 'local') {
-          if (!checkout.aggregate) {
-            return await this.inspectBundle(packageName)
-          }
-          const installedRoot = resolveBundleRootFromInfo(this.options.profileDir, bundle)
-          const currentLocalMembers = await readInstalledLocalMembers(
-            installedRoot,
-            checkout.aggregate.plugins,
-            workspaceDir,
-          )
-          const localPath = localPathOf(bundle.source)
-          const hasActiveOverlay = localPath !== undefined
-            && await isManagedOverlayDir(this.options.profileDir, packageName, localPath)
-          if (currentLocalMembers.size === checkout.aggregate.plugins.length && hasActiveOverlay) {
-            const checkedInstalled = await readCheckedBundle(installedRoot, packageName).catch(() => undefined)
-            const stale = await isOverlayStale({
-              checkedInstalled,
-              checkedLocal: checkout,
-              hasBundleError: bundle.error !== undefined,
-            })
-            if (!stale) {
-              return await this.inspectBundle(packageName)
-            }
-          }
-        }
-
-        let overlay: BuiltOverlay | undefined
-        let targetSpec: string
-        let targetVersion: string
-        if (
-          checkout.aggregate
-          && (currentMode === 'local' || await allMembersAvailableLocally(workspaceDir, checkout.aggregate.plugins))
-        ) {
-          overlay = await buildLocalOverlay({
-            profileDir: this.options.profileDir,
-            baseBundle: checkout,
-            workspaceDir,
-          })
-          targetSpec = `link:${overlay.overlayDir}`
-          targetVersion = overlay.version
-        } else {
-          targetSpec = `link:${checkout.root}`
-          targetVersion = checkout.version
-        }
-
-        return await this.commitLocalTransition({
-          packageName,
-          bundle,
-          targetSpec,
-          targetVersion,
-          overlay,
-        })
+        return await this.commitLocalTransition(bundle, checkout)
       }
 
-      // mode === 'npm' (does not require localWorkspaceDir; retains previous overlay while this process runs)
-      if (currentMode === 'npm') {
-        return await this.inspectBundle(packageName)
-      }
-
+      // Switching to npm works without a workspace directory.
       const previousSpec = bundle.source!
-      const previousPath = localPathOf(previousSpec)
-      const wasManaged = previousPath !== undefined
-        && await isManagedOverlayDir(this.options.profileDir, packageName, previousPath)
       const previousVersion = bundle.version
       const previousEnabled = bundle.enabled
 
@@ -349,20 +193,6 @@ export class LocalDevService {
         )
       }
 
-      let previousLocalMembers: Set<string> | undefined
-      if (wasManaged) {
-        try {
-          const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
-          const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
-          if (checkout.aggregate) {
-            const installedRoot = resolveBundleRootFromInfo(this.options.profileDir, bundle)
-            previousLocalMembers = await readInstalledLocalMembers(installedRoot, checkout.aggregate.plugins, workspaceDir)
-          }
-        } catch {
-          // Best-effort capture for stale-overlay restore fallback.
-        }
-      }
-
       try {
         const restart = await this.replaceBundle({
           packageName,
@@ -372,94 +202,13 @@ export class LocalDevService {
           isRegistry: true,
           registry: registryTarget.registry,
         })
-        return await this.inspectBundle(packageName, restart || wasManaged)
+        return await this.inspectBundle(packageName, restart)
       } catch (error) {
-        await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled, {
-          wasManaged,
-          ...(previousLocalMembers !== undefined ? { localMembers: previousLocalMembers } : {}),
-        })
+        await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled)
         throw error instanceof LocalDevError
           ? error
           : new LocalDevError('switch-failed', error instanceof Error ? error.message : String(error))
       }
-    } finally {
-      this.gate.leave()
-    }
-  }
-
-  async switchMember(packageName: string, memberName: string, mode: SourceMode): Promise<BundleLocalDevStatus> {
-    if (packageName === PACKAGE) throw new LocalDevError('protected', `${PACKAGE} cannot replace itself`)
-    if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
-    try {
-      const bundles = await this.options.manager.listBundles()
-      await this.ensureStartupGc(bundles)
-      const bundle = bundles.find(item => item.name === packageName && item.installed)
-      if (!bundle) throw new LocalDevError('not-installed', packageName)
-      this.assertManageable(bundle)
-      if (!isLocalSource(bundle)) {
-        throw new LocalDevError('not-manageable', `${packageName} must be switched to local before switching sub-plugins`)
-      }
-
-      const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
-      const realProfileDir = await realpath(this.options.profileDir).catch(() => this.options.profileDir)
-      const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
-      if (!checkout.aggregate || !checkout.aggregate.plugins.includes(memberName)) {
-        throw new LocalDevError('not-manageable', `${memberName} is not a declared direct member of ${packageName}`)
-      }
-
-      const installedRoot = resolveBundleRootFromInfo(this.options.profileDir, bundle)
-      const currentLocalMembers = await readInstalledLocalMembers(
-        installedRoot,
-        checkout.aggregate.plugins,
-        workspaceDir,
-      )
-      const nextLocalMembers = new Set(currentLocalMembers)
-      if (mode === 'local') {
-        nextLocalMembers.add(memberName)
-      } else {
-        nextLocalMembers.delete(memberName)
-      }
-
-      if (sameSet(currentLocalMembers, nextLocalMembers)) {
-        return await this.inspectBundle(packageName)
-      }
-
-      if (mode === 'npm') {
-        const bundledRoot = await resolveBundledMemberRoot(checkout.root, memberName, workspaceDir, realProfileDir)
-        if (bundledRoot === undefined) {
-          throw new LocalDevError('not-manageable', `${memberName} has no bundled npm dependency in ${checkout.root}`)
-        }
-      }
-
-      let overlay: BuiltOverlay | undefined
-      let targetSpec: string
-      let targetVersion: string
-      if (nextLocalMembers.size === 0) {
-        for (const member of checkout.aggregate.plugins) {
-          if ((await resolveBundledMemberRoot(checkout.root, member, workspaceDir, realProfileDir)) === undefined) {
-            throw new LocalDevError('not-manageable', `${member} has no bundled npm dependency in ${checkout.root}`)
-          }
-        }
-        targetSpec = `link:${checkout.root}`
-        targetVersion = checkout.version
-      } else {
-        overlay = await buildLocalOverlay({
-          profileDir: this.options.profileDir,
-          baseBundle: checkout,
-          workspaceDir,
-          localMembers: nextLocalMembers,
-        })
-        targetSpec = `link:${overlay.overlayDir}`
-        targetVersion = overlay.version
-      }
-
-      return await this.commitLocalTransition({
-        packageName,
-        bundle,
-        targetSpec,
-        targetVersion,
-        overlay,
-      })
     } finally {
       this.gate.leave()
     }
@@ -471,9 +220,6 @@ export class LocalDevService {
     if (!this.gate.tryEnter()) throw new LocalDevError('busy', 'Another local development operation is in progress')
     try {
       const bundles = await this.options.manager.listBundles()
-      // Run startup GC first. Modules this process loaded may still resolve through the overlay removed below,
-      // so that overlay stays until the next local switch or Host restart.
-      await this.ensureStartupGc(bundles)
       const bundle = bundles.find(item => item.name === packageName && item.installed)
       if (!bundle) throw new LocalDevError('not-installed', packageName)
       if (!canUninstall(bundle)) {
@@ -485,20 +231,13 @@ export class LocalDevService {
     }
   }
 
-  private async commitLocalTransition(params: {
-    readonly packageName: string
-    readonly bundle: BundleInfo
-    readonly targetSpec: string
-    readonly targetVersion: string
-    readonly overlay: BuiltOverlay | undefined
-  }): Promise<BundleLocalDevStatus> {
-    const { packageName, bundle, targetSpec, targetVersion, overlay } = params
-    const wasRegistry = isRegistrySource(bundle)
-    const previousSpec = wasRegistry
-      ? (bundle.version && EXACT_VERSION.test(bundle.version) ? `${packageName}@${bundle.version}` : packageName)
-      : bundle.source!
-    const previousVersion = bundle.version
-    const previousEnabled = bundle.enabled
+  private async commitLocalTransition(bundle: BundleInfo, checkout: CheckedBundle): Promise<BundleLocalDevStatus> {
+    const packageName = bundle.name
+    const targetSpec = `link:${checkout.root}`
+    const targetVersion = checkout.version
+    const previousSpec = bundle.version && EXACT_VERSION.test(bundle.version)
+      ? `${packageName}@${bundle.version}`
+      : packageName
 
     try {
       await this.preflightLocal(packageName, targetSpec, targetVersion)
@@ -506,27 +245,12 @@ export class LocalDevService {
         packageName,
         targetSpec,
         targetVersion,
-        enabled: previousEnabled,
+        enabled: bundle.enabled,
         isRegistry: false,
       })
-      if (overlay) {
-        await verifyOverlay(overlay.overlayDir, packageName, overlay.version, overlay.memberPaths)
-      }
-      await gcOverlays(this.options.profileDir, packageName, overlay?.overlayDir)
       return await this.inspectBundle(packageName, restart)
     } catch (error) {
-      if (wasRegistry) {
-        await this.tryRestoreRegistry(packageName, previousSpec, previousEnabled)
-      } else {
-        await this.tryRestoreLocal(packageName, previousSpec, previousVersion, previousEnabled)
-      }
-      if (overlay) {
-        const installedNow = (await this.options.manager.listBundles().catch(() => []))
-          .find(item => item.name === packageName && item.installed)
-        if (installedNow === undefined || !(await sameSpec(installedNow.source, targetSpec))) {
-          await rm(overlay.overlayDir, { recursive: true, force: true }).catch(() => {})
-        }
-      }
+      await this.tryRestoreRegistry(packageName, previousSpec, bundle.enabled)
       throw error instanceof LocalDevError
         ? error
         : new LocalDevError('switch-failed', error instanceof Error ? error.message : String(error))
@@ -628,39 +352,15 @@ export class LocalDevService {
     previousSpec: string,
     previousVersion: string | undefined,
     enabled: boolean,
-    fallback?: { readonly wasManaged: boolean; readonly localMembers?: ReadonlySet<string> },
   ): Promise<void> {
     try {
       const now = (await this.options.manager.listBundles()).find(b => b.name === packageName && b.installed)
       if (now) return
-      const restored = await this.options.manager.installBundle(previousSpec, {
+      await this.options.manager.installBundle(previousSpec, {
         enabled,
         saveExact: true,
         ...(previousVersion !== undefined ? { expected: { name: packageName, version: previousVersion } } : {}),
       })
-      if (isAccepted(restored) || !fallback?.wasManaged) return
-      const workspaceDir = await validateWorkspaceDir(this.options.getWorkspaceDir())
-      const checkout = await inspectSiblingCheckout(workspaceDir, packageName)
-      if (!checkout.aggregate) return
-      const localMembers = fallback.localMembers && fallback.localMembers.size > 0
-        ? fallback.localMembers
-        : undefined
-      const rebuilt = await buildLocalOverlay({
-        profileDir: this.options.profileDir,
-        baseBundle: checkout,
-        workspaceDir,
-        ...(localMembers !== undefined ? { localMembers } : {}),
-      })
-      const installed = await this.options.manager.installBundle(`link:${rebuilt.overlayDir}`, {
-        enabled,
-        saveExact: true,
-        expected: { name: packageName, version: rebuilt.version },
-      })
-      if (isAccepted(installed)) {
-        await gcOverlays(this.options.profileDir, packageName, rebuilt.overlayDir).catch(() => {})
-      } else {
-        await rm(rebuilt.overlayDir, { recursive: true, force: true }).catch(() => {})
-      }
     } catch {
       // Best-effort restore; original failure takes precedence.
     }
@@ -682,14 +382,12 @@ export class LocalDevService {
       unmanageableReason = 'unsupported-source'
     }
 
-    const realProfileDir = await realpath(this.options.profileDir).catch(() => this.options.profileDir)
     const installedRoot = bundle?.installed && bundle.availability === 'profile'
       ? resolveBundleRootFromInfo(this.options.profileDir, bundle)
       : undefined
-    let checkedInstalled: CheckedBundle | undefined
     if (installedRoot !== undefined) {
       try {
-        checkedInstalled = await readCheckedBundle(installedRoot, packageName)
+        await readCheckedBundle(installedRoot, packageName)
       } catch {
         unmanageableReason ??= 'missing-files'
       }
@@ -710,102 +408,7 @@ export class LocalDevService {
     const mode: SourceMode = bundle !== undefined && isLocalSource(bundle) ? 'local' : 'npm'
     const manageable = unmanageableReason === undefined
     const localCheckoutAvailable = checkedLocal !== undefined
-    const activeAggregate = checkedLocal?.aggregate ?? checkedInstalled?.aggregate
-    const isAggregate = activeAggregate !== undefined
-
-    const rawMembers: Array<Omit<MemberLocalStatus, 'canSwitchToLocal' | 'canSwitchToNpm'>> = []
-    if (activeAggregate) {
-      for (const memberName of activeAggregate.plugins) {
-        let checkoutDir = realWorkspaceDir !== undefined
-          ? join(realWorkspaceDir, packageBasename(memberName))
-          : packageBasename(memberName)
-        let available = false
-        let version: string | undefined
-        let issue: string | undefined
-        if (realWorkspaceDir !== undefined) {
-          try {
-            const checkedMember = await inspectSiblingCheckout(realWorkspaceDir, memberName)
-            checkoutDir = checkedMember.root
-            available = true
-            version = checkedMember.version
-          } catch (error) {
-            issue = error instanceof Error ? error.message : String(error)
-          }
-        }
-        const bundledAvailable = checkedLocal !== undefined
-          && (await resolveBundledMemberRoot(checkedLocal.root, memberName, realWorkspaceDir, realProfileDir)) !== undefined
-        let memberMode: SourceMode = 'npm'
-        if (mode === 'local' && installedRoot !== undefined) {
-          const installedMember = await resolveInstalledDependency(installedRoot, memberName)
-          if (installedMember !== undefined && await isMemberLocalPath(installedMember, realWorkspaceDir, memberName)) {
-            memberMode = 'local'
-          }
-        }
-        rawMembers.push({
-          name: memberName,
-          checkoutDir,
-          available,
-          bundledAvailable,
-          mode: memberMode,
-          ...(version !== undefined ? { version } : {}),
-          ...(issue !== undefined ? { issue } : {}),
-        })
-      }
-    }
-
-    const members: MemberLocalStatus[] = rawMembers.map(member => {
-      const otherNpmHaveBundled = rawMembers.every(
-        other => other.name === member.name || other.mode === 'local' || other.bundledAvailable,
-      )
-      const otherLocalHaveCheckout = rawMembers.every(
-        other => other.name === member.name || other.mode === 'npm' || other.available,
-      )
-      return {
-        ...member,
-        canSwitchToLocal: manageable
-          && mode === 'local'
-          && localCheckoutAvailable
-          && member.mode === 'npm'
-          && member.available
-          && otherNpmHaveBundled
-          && otherLocalHaveCheckout,
-        canSwitchToNpm: manageable
-          && mode === 'local'
-          && localCheckoutAvailable
-          && member.mode === 'local'
-          && member.bundledAvailable
-          && otherNpmHaveBundled
-          && otherLocalHaveCheckout,
-      }
-    })
-
-    let activeOverlayDir: string | undefined
-    const localPath = localPathOf(bundle?.source)
-    if (mode === 'local' && localPath !== undefined) {
-      if (await isManagedOverlayDir(this.options.profileDir, packageName, localPath)) {
-        activeOverlayDir = localPath
-      }
-    }
-
-    let overlayStale = false
-    if (mode === 'local' && activeOverlayDir !== undefined) {
-      if (checkedLocal !== undefined) {
-        overlayStale = await isOverlayStale({
-          checkedInstalled,
-          checkedLocal,
-          hasBundleError: bundle?.error !== undefined,
-        })
-      } else {
-        overlayStale = bundle?.error !== undefined || checkedInstalled === undefined
-      }
-    }
-
-    const membersReady = isAggregate && members.length > 0 && members.every(member => member.available)
-    const localIsAggregate = checkedLocal?.aggregate !== undefined
-    const hasNonLocalMembers = isAggregate && members.some(member => member.mode !== 'local')
-    const canSwitchToLocal = manageable
-      && localCheckoutAvailable
-      && (mode === 'npm' || (localIsAggregate && membersReady && (hasNonLocalMembers || overlayStale)))
+    const canSwitchToLocal = manageable && localCheckoutAvailable && mode === 'npm'
     const canSwitchToNpm = manageable && mode === 'local'
 
     return {
@@ -813,8 +416,6 @@ export class LocalDevService {
       installed: bundle?.installed ?? false,
       enabled: bundle?.enabled ?? false,
       official: bundle?.official ?? false,
-      isAggregate,
-      ...(activeAggregate ? { aggregateVersion: activeAggregate.version } : {}),
       manageable,
       ...(unmanageableReason ? { unmanageableReason } : {}),
       mode,
@@ -826,10 +427,6 @@ export class LocalDevService {
       localCheckoutAvailable,
       ...(checkedLocal ? { localCheckoutVersion: checkedLocal.version } : {}),
       ...(localCheckoutIssue !== undefined ? { localCheckoutIssue } : {}),
-      members,
-      membersReady,
-      ...(activeOverlayDir !== undefined ? { activeOverlayDir } : {}),
-      ...(overlayStale ? { overlayStale: true } : {}),
       ...(restartRequired ? { restartRequired: true } : {}),
     }
   }

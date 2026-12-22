@@ -1,7 +1,6 @@
 import { SEARCH_FILTER_CSS } from './search-filters.js'
 
-// Inward chevron icon mirrors IconChevronsUpDownOutlineMedium from @deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.5.
-// Bundle row and sub-plugin outline patterns align with native Plugin Manager rows. See THIRD-PARTY-NOTICES.md.
+// Bundle row and collection outline patterns align with native Plugin Manager rows. See THIRD-PARTY-NOTICES.md.
 const TAG_CSS = `
 .dsh-atlas-dev-tag.dsh-atlas-dev-tag {
   height: 18px;
@@ -28,14 +27,6 @@ export const ACTION_CSS = `
   gap: 8px;
   flex: none;
 }
-.dsh-atlas-dev-promote.dsh-atlas-dev-promote {
-  height: 28px;
-  white-space: nowrap;
-}
-.dsh-atlas-dev-promote:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
 `
 
 const SHARED_DETAIL_AND_PANEL_CSS = `
@@ -52,88 +43,6 @@ const SHARED_DETAIL_AND_PANEL_CSS = `
   color: var(--dsw-alias-label-secondary);
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
 }
-.dsh-atlas-dev-count[data-partial] {
-  color: var(--dsw-alias-state-business-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-}
-.dsh-atlas-dev-source-sm.dsh-atlas-dev-source-sm > button[role='tab'] {
-  height: 24px;
-  padding: 0 10px;
-  font-size: 12px;
-  line-height: 18px;
-}
-.dsh-atlas-dev-promote.dsh-atlas-dev-promote {
-  height: 28px;
-  white-space: nowrap;
-}
-.dsh-atlas-dev-promote:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-.dsh-atlas-dev-members-body {
-  margin: 6px 0 4px 17px;
-  padding: 2px 0 2px 18px;
-  border-left: 1.5px solid var(--dsw-alias-border-l2);
-  min-width: 0;
-}
-.dsh-atlas-dev-member-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-}
-.dsh-atlas-dev-member-row {
-  padding: 7px 0;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-}
-.dsh-atlas-dev-member-row:first-child {
-  padding-top: 3px;
-}
-.dsh-atlas-dev-member-row:last-child {
-  padding-bottom: 3px;
-  border-bottom: 0;
-}
-.dsh-atlas-dev-member-main {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 10px;
-}
-.dsh-atlas-dev-member-icon {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  align-self: center;
-  width: 26px;
-  height: 26px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-member-icon > img,
-.dsh-atlas-dev-member-icon > svg {
-  width: 15px;
-  height: 15px;
-  object-fit: contain;
-  border-radius: 3px;
-}
-.dsh-atlas-dev-member-copy {
-  min-width: 0;
-}
-.dsh-atlas-dev-member-title {
-  font-size: 13px;
-  line-height: 19px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-  overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-member-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
 .dsh-atlas-dev-status {
   font-size: 12px;
   line-height: 17px;
@@ -143,12 +52,6 @@ const SHARED_DETAIL_AND_PANEL_CSS = `
 }
 .dsh-atlas-dev-status[data-error] {
   color: var(--dsw-alias-state-error-primary);
-}
-.dsh-atlas-dev-status[data-stale] {
-  color: var(--dsw-alias-state-warning-primary);
-}
-.dsh-atlas-dev-member-hint {
-  margin-top: 6px;
 }
 ${TAG_CSS}
 .dsh-atlas-dev-diag {
@@ -235,7 +138,72 @@ ${TAG_CSS}
 }
 `
 
-const MEMBERS_CONTAINER_CSS = `
+// Collections list their members; no other surface does.
+const MEMBERS_CSS = `
+.dsh-atlas-dev-members-body {
+  margin: 6px 0 4px 17px;
+  padding: 2px 0 2px 18px;
+  border-left: 1.5px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+.dsh-atlas-dev-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.dsh-atlas-dev-member-row {
+  padding: 7px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+.dsh-atlas-dev-member-row:first-child {
+  padding-top: 3px;
+}
+.dsh-atlas-dev-member-row:last-child {
+  padding-bottom: 3px;
+  border-bottom: 0;
+}
+.dsh-atlas-dev-member-main {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+}
+.dsh-atlas-dev-member-icon {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-member-icon > img,
+.dsh-atlas-dev-member-icon > svg {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.dsh-atlas-dev-member-copy {
+  min-width: 0;
+}
+.dsh-atlas-dev-member-title {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-member-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
 @container (max-width: 520px) {
   .dsh-atlas-dev-member-main {
     grid-template-columns: 26px minmax(0, 1fr);
@@ -276,23 +244,6 @@ const DETAIL_ONLY_CSS = `
   line-height: 20px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-detail-members {
-  display: grid;
-  gap: 6px;
-}
-.dsh-atlas-dev-detail-members-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-detail-members > .dsh-atlas-dev-members-body {
-  margin: 2px 0 0 6px;
-  padding: 2px 0 2px 14px;
 }
 `
 
@@ -406,30 +357,6 @@ ${SEARCH_FILTER_CSS}
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--dsw-alias-label-primary);
-}
-.dsh-atlas-dev-rebuild-all.dsh-atlas-dev-rebuild-all {
-  margin-left: auto;
-  height: 28px;
-  white-space: nowrap;
-}
-.dsh-atlas-dev-expand-all {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-.dsh-atlas-dev-expand-all:active {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-active);
 }
 .dsh-atlas-dev-list {
   list-style: none;
@@ -558,16 +485,11 @@ ${SEARCH_FILTER_CSS}
 const PANEL_RESPONSIVE_CSS = `
 .dsh-atlas-dev-expand-toggle:focus-visible,
 .dsh-atlas-dev-open:focus-visible,
-.dsh-atlas-dev-expand-all:focus-visible,
 .dsh-atlas-dev-save:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .dsh-atlas-dev-expand-all:hover {
-    color: var(--dsw-alias-label-primary);
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
   .dsh-atlas-dev-icon-btn:hover {
     border-color: var(--dsw-alias-border-l1);
     background: var(--dsw-alias-interactive-bg-hover);
@@ -609,7 +531,6 @@ const PANEL_RESPONSIVE_CSS = `
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dsh-atlas-dev-expand-all,
   .dsh-atlas-dev-icon,
   .dsh-atlas-dev-copy,
   .dsh-atlas-dev-chevron,
@@ -1255,11 +1176,11 @@ const COLLECTION_EDITOR_CSS = `
 }
 `
 
-export const DETAIL_SECTION_CSS = `${SHARED_DETAIL_AND_PANEL_CSS}${DETAIL_ONLY_CSS}${MEMBERS_CONTAINER_CSS}`
+export const DETAIL_SECTION_CSS = `${SHARED_DETAIL_AND_PANEL_CSS}${DETAIL_ONLY_CSS}`
 
-export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}${COLLECTIONS_CSS}${COLLECTION_EDITOR_CSS}`
+export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${MEMBERS_CSS}${PANEL_RESPONSIVE_CSS}${COLLECTIONS_CSS}${COLLECTION_EDITOR_CSS}`
 
-export const CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${BADGE_WRAPPER_CSS}${DETAIL_ONLY_CSS}${PANEL_RESPONSIVE_CSS}${MEMBERS_CONTAINER_CSS}`
+export const CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${BADGE_WRAPPER_CSS}${DETAIL_ONLY_CSS}${MEMBERS_CSS}${PANEL_RESPONSIVE_CSS}`
 
 // Floating shell.overlay alert pill: completely absent when healthy; renders a compact amber
 // status pill at the bottom-right corner with pointer-events opt-in when a slot retires or crashes.

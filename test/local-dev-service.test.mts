@@ -1,47 +1,32 @@
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { apply as applyHost } from '../index.js'
-import { isInside, resolveInstalledDependency } from '../lib/bundle-inspector.js'
 import { LocalDevService, type PluginManagerLike } from '../lib/local-dev-service.js'
 import { LOCAL_DEV_ROUTE, LocalDevError, PACKAGE, parseLocalDevRequest } from '../lib/local-dev-types.js'
 import { OperationGate } from '../lib/operation-gate.js'
 import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion } from '../lib/registry-target.js'
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
-  patch?: string
   enginesDsh?: string
-  dependencies?: Record<string, string>
-  aggregate?: { version: 1; runtimeRowId: string; plugins: string[] }
 } = {}) {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'index.js'), `export const name = ${JSON.stringify(name)}; export function apply() {}\n`)
   writeFileSync(join(dir, 'client.js'), `window.__ModuleLoader__.load({ id: ${JSON.stringify(name)}, factory: () => ({}) });\n`)
-  writeFileSync(join(dir, 'cordis.patch.yml'), extra.patch ?? `- insert:\n    - id: ${name.split('/')[1]}\n      name: ${JSON.stringify(name)}\n`)
+  writeFileSync(join(dir, 'cordis.patch.yml'), `- insert:\n    - id: ${name.split('/')[1]}\n      name: ${JSON.stringify(name)}\n`)
   writeFileSync(join(dir, 'package.json'), `${JSON.stringify({
     name,
     version,
     type: 'module',
     ...(extra.enginesDsh ? { engines: { dsh: extra.enginesDsh } } : {}),
     exports: { '.': './index.js', './client': './client.js' },
-    ...(extra.dependencies ? { dependencies: extra.dependencies } : {}),
     dsh: {
       bundle: { patch: './cordis.patch.yml' },
       client: { platform: 'web', immediately: true },
-      ...(extra.aggregate ? { aggregate: extra.aggregate } : {}),
     },
   }, null, 2)}\n`)
-}
-
-function addBundledDependency(baseDir: string, name: string, version: string, patch?: string): string {
-  const pnpmDir = join(baseDir, 'node_modules', '.pnpm', `${name.replace('/', '+')}@${version}`, 'node_modules', ...name.split('/'))
-  createBundleDir(pnpmDir, name, version, patch ? { patch } : {})
-  const linkPath = join(baseDir, 'node_modules', ...name.split('/'))
-  mkdirSync(join(linkPath, '..'), { recursive: true })
-  symlinkSync(pnpmDir, linkPath, 'junction')
-  return realpathSync(pnpmDir)
 }
 
 function createMemoryManager(profileDir: string, registryPackages: Map<string, string>) {
@@ -162,18 +147,6 @@ test('validates local-dev IPC requests and rejects legacy or invalid inputs', ()
     packageName: '@miorin/a',
     mode: 'npm',
   })
-  assert.deepEqual(parseLocalDevRequest({
-    action: 'switch-member',
-    packageName: '@miorin/agg',
-    memberName: '@miorin/sub',
-    mode: 'local',
-  }), {
-    action: 'switch-member',
-    packageName: '@miorin/agg',
-    memberName: '@miorin/sub',
-    mode: 'local',
-  })
-
   for (const invalid of [
     null,
     [],
@@ -181,8 +154,7 @@ test('validates local-dev IPC requests and rejects legacy or invalid inputs', ()
     { action: 'prepare-local', packageName: '@miorin/a' },
     { action: 'switch', packageName: '../evil', mode: 'local' },
     { action: 'switch', packageName: 'alpha', mode: 'baseline' },
-    { action: 'switch-member', packageName: '@miorin/agg', memberName: '../evil', mode: 'local' },
-    { action: 'switch-member', packageName: '@miorin/agg', memberName: '@miorin/sub', mode: 'bundled' },
+    { action: 'switch-member', packageName: '@miorin/agg', memberName: '@miorin/sub', mode: 'local' },
     { action: 'uninstall' },
     { action: 'uninstall', packageName: '../evil' },
     { action: 'set-self-mode', packageName: 'alpha', mode: 'local' },
@@ -294,198 +266,6 @@ test('switches standalone bundles including @miorin/dsh-atlas-profile while prot
   assert.equal(backToNpm.canSwitchToNpm, false)
 })
 
-test('supports parent-gated per-member local/npm switching, partial checkouts, and full-local promotion', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-members-')))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-
-  const profilesDir = join(root, 'profiles')
-  const profileDir = join(profilesDir, 'demo')
-  const workspaceDir = join(root, 'workspace')
-  mkdirSync(profileDir, { recursive: true })
-  const regAgg = join(root, 'reg', 'agg@0.1.0')
-  const localAgg = join(workspaceDir, 'dsh-atlas-demo')
-  const localM1 = join(workspaceDir, 'm-one')
-  const localM2 = join(workspaceDir, 'm-two')
-
-  const aggDef = {
-    patch: `- insert:\n    - id: m-one\n      name: "@miorin/m-one"\n    - id: m-two\n      name: "@miorin/m-two"\n    - id: dsh-atlas-demo\n      name: "@miorin/dsh-atlas-demo"\n`,
-    dependencies: { '@miorin/m-one': '0.1.0', '@miorin/m-two': '0.1.0' },
-    aggregate: { version: 1 as const, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/m-one', '@miorin/m-two'] },
-  }
-  createBundleDir(regAgg, '@miorin/dsh-atlas-demo', '0.1.0', aggDef)
-  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.2.0', aggDef)
-  const bundledM1 = addBundledDependency(localAgg, '@miorin/m-one', '0.1.0')
-  const bundledM2 = addBundledDependency(localAgg, '@miorin/m-two', '0.1.0')
-
-  // Only m-one is cloned locally at first; m-two only exists as bundled npm dependency under localAgg.
-  createBundleDir(localM1, '@miorin/m-one', '0.1.1', {
-    patch: `- insert:\n    - id: m-one\n      name: "@miorin/m-one"\n`,
-  })
-
-  const registry = new Map([
-    ['@miorin/dsh-atlas-demo@0.1.0', regAgg],
-    ['@miorin/dsh-atlas-demo', regAgg],
-  ])
-  const { manager } = createMemoryManager(profileDir, registry)
-  await manager.installBundle('@miorin/dsh-atlas-demo@0.1.0', { enabled: true })
-
-  const service = new LocalDevService({
-    manager,
-    profileDir,
-    getWorkspaceDir: () => workspaceDir,
-  })
-
-  // 1. While parent aggregate is on npm: member switching is gated off, but aggregate switch to local IS allowed.
-  const npmOverview = await service.overview()
-  assert.equal(npmOverview.bundles.length, 1)
-  const npmAggStatus = npmOverview.bundles[0]
-  assert.equal(npmAggStatus.isAggregate, true)
-  assert.equal(npmAggStatus.mode, 'npm')
-  assert.equal(npmAggStatus.canSwitchToLocal, true)
-  assert.equal(npmAggStatus.membersReady, false)
-  assert.equal(npmAggStatus.members[0].mode, 'npm')
-  assert.equal(npmAggStatus.members[0].available, true)
-  assert.equal(npmAggStatus.members[0].bundledAvailable, true)
-  assert.equal(npmAggStatus.members[0].canSwitchToLocal, false)
-  assert.equal(npmAggStatus.members[1].available, false)
-  assert.equal(npmAggStatus.members[1].bundledAvailable, true)
-
-  await assert.rejects(
-    () => service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-one', 'local'),
-    (err: unknown) => err instanceof LocalDevError && err.code === 'not-manageable',
-  )
-
-  // 2. Switching aggregate to local with partial member checkouts links localAgg directly (0 overlays).
-  const localDirectStatus = await service.switchSource('@miorin/dsh-atlas-demo', 'local')
-  assert.equal(localDirectStatus.mode, 'local')
-  assert.equal(localDirectStatus.currentSource, `link:${localAgg}`)
-  assert.equal(localDirectStatus.activeOverlayDir, undefined)
-  assert.equal(localDirectStatus.canSwitchToLocal, false)
-  assert.equal(localDirectStatus.canSwitchToNpm, true)
-  assert.equal(localDirectStatus.members[0].mode, 'npm')
-  assert.equal(localDirectStatus.members[0].canSwitchToLocal, true)
-  assert.equal(localDirectStatus.members[1].mode, 'npm')
-  assert.equal(localDirectStatus.members[1].canSwitchToLocal, false)
-
-  // 3. Switch m-one to local -> builds partial overlay (m-one local, m-two bundled) outside profiles/.
-  const partialStatus = await service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-one', 'local')
-  assert.equal(partialStatus.mode, 'local')
-  const overlay1 = partialStatus.activeOverlayDir!
-  assert.ok(overlay1)
-  assert.equal(existsSync(overlay1), true)
-  assert.equal(isInside(profilesDir, overlay1), false)
-  assert.equal(isInside(profileDir, overlay1), false)
-  assert.equal(await resolveInstalledDependency(overlay1, '@miorin/m-one'), localM1)
-  assert.equal(await resolveInstalledDependency(overlay1, '@miorin/m-two'), bundledM2)
-  assert.equal(partialStatus.members[0].mode, 'local')
-  assert.equal(partialStatus.members[0].canSwitchToNpm, true)
-  assert.equal(partialStatus.members[1].mode, 'npm')
-  assert.equal(partialStatus.members[1].canSwitchToLocal, false)
-  assert.equal(partialStatus.canSwitchToLocal, false)
-
-  // 4. Clone m-two locally -> m-two and aggregate full-local promotion become available.
-  createBundleDir(localM2, '@miorin/m-two', '0.1.2', {
-    patch: `- insert:\n    - id: m-two\n      name: "@miorin/m-two"\n`,
-  })
-  const afterCloneStatus = await service.inspectBundle('@miorin/dsh-atlas-demo')
-  assert.equal(afterCloneStatus.members[1].canSwitchToLocal, true)
-  assert.equal(afterCloneStatus.canSwitchToLocal, true)
-
-  // 5. Switch m-two to local -> both members local, previous overlay GC'd.
-  const fullStatus = await service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-two', 'local')
-  const overlay2 = fullStatus.activeOverlayDir!
-  assert.ok(overlay2)
-  assert.notEqual(overlay2, overlay1)
-  assert.equal(existsSync(overlay1), false)
-  assert.equal(existsSync(overlay2), true)
-  assert.equal(fullStatus.members[0].mode, 'local')
-  assert.equal(fullStatus.members[1].mode, 'local')
-  assert.equal(fullStatus.canSwitchToLocal, false)
-
-  // 6. Switch m-one back to npm -> m-one npm (bundledM1), m-two local, previous overlay GC'd.
-  const mixedAgain = await service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-one', 'npm')
-  const overlay3 = mixedAgain.activeOverlayDir!
-  assert.ok(overlay3)
-  assert.notEqual(overlay3, overlay2)
-  assert.equal(existsSync(overlay2), false)
-  assert.equal(await resolveInstalledDependency(overlay3, '@miorin/m-one'), bundledM1)
-  assert.equal(await resolveInstalledDependency(overlay3, '@miorin/m-two'), localM2)
-  assert.equal(mixedAgain.members[0].mode, 'npm')
-  assert.equal(mixedAgain.members[1].mode, 'local')
-  assert.equal(mixedAgain.canSwitchToLocal, true)
-
-  // 7. Switch m-two back to npm -> returns cleanly to link:localAgg with 0 overlays on disk.
-  const allBundledLocal = await service.switchMember('@miorin/dsh-atlas-demo', '@miorin/m-two', 'npm')
-  assert.equal(existsSync(overlay3), false)
-  assert.equal(allBundledLocal.mode, 'local')
-  assert.equal(allBundledLocal.currentSource, `link:${localAgg}`)
-  assert.equal(allBundledLocal.activeOverlayDir, undefined)
-  assert.equal(allBundledLocal.members[0].mode, 'npm')
-  assert.equal(allBundledLocal.members[1].mode, 'npm')
-  assert.equal(allBundledLocal.canSwitchToLocal, true)
-  assert.equal(allBundledLocal.canSwitchToNpm, true)
-
-  // 8. Promote back to full-local overlay via switchSource(..., 'local').
-  const promotedFull = await service.switchSource('@miorin/dsh-atlas-demo', 'local')
-  const overlay4 = promotedFull.activeOverlayDir!
-  assert.ok(overlay4)
-  assert.equal(existsSync(overlay4), true)
-  assert.equal(promotedFull.members[0].mode, 'local')
-  assert.equal(promotedFull.members[1].mode, 'local')
-
-  // 9. Switch entire aggregate back to npm: retains overlay4 during this process and requests restart.
-  const backToNpm = await service.switchSource('@miorin/dsh-atlas-demo', 'npm')
-  assert.equal(backToNpm.mode, 'npm')
-  assert.equal(backToNpm.currentVersion, '0.1.0')
-  assert.equal(backToNpm.activeOverlayDir, undefined)
-  assert.equal(backToNpm.restartRequired, true)
-  assert.equal(existsSync(overlay4), true)
-
-  // 9b. Switching back to local in the same process allocates overlay5 and GC's overlay4 once relocated.
-  const backToLocal = await service.switchSource('@miorin/dsh-atlas-demo', 'local')
-  const overlay5 = backToLocal.activeOverlayDir!
-  assert.ok(overlay5)
-  assert.notEqual(overlay5, overlay4)
-  assert.equal(existsSync(overlay5), true)
-  assert.equal(existsSync(overlay4), false)
-
-  // 9c. Switching back to npm again keeps overlay5 alive; a fresh LocalDevService (restarted host) cleans unreferenced overlays.
-  const backToNpm2 = await service.switchSource('@miorin/dsh-atlas-demo', 'npm')
-  assert.equal(backToNpm2.restartRequired, true)
-  assert.equal(existsSync(overlay5), true)
-
-  const restartedService = new LocalDevService({
-    manager,
-    profileDir,
-    getWorkspaceDir: () => workspaceDir,
-  })
-  await restartedService.overview()
-  assert.equal(existsSync(overlay5), false)
-
-  // 10. Member linked locally inside aggregate node_modules without a bundled npm copy reports bundledAvailable = false.
-  const localOnlyAgg = join(workspaceDir, 'dsh-atlas-local-only')
-  const localOnlyMember = join(workspaceDir, 'm-local-only')
-  createBundleDir(localOnlyMember, '@miorin/m-local-only', '0.1.0')
-  createBundleDir(localOnlyAgg, '@miorin/dsh-atlas-local-only', '0.1.0', {
-    patch: `- insert:\n    - id: m-local-only\n      name: "@miorin/m-local-only"\n    - id: dsh-atlas-local-only\n      name: "@miorin/dsh-atlas-local-only"\n`,
-    dependencies: { '@miorin/m-local-only': 'link:../m-local-only' },
-    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-local-only', plugins: ['@miorin/m-local-only'] },
-  })
-  mkdirSync(join(localOnlyAgg, 'node_modules', '@miorin'), { recursive: true })
-  symlinkSync(localOnlyMember, join(localOnlyAgg, 'node_modules', '@miorin', 'm-local-only'), 'junction')
-  await manager.installBundle(`link:${localOnlyAgg}`, { enabled: true })
-
-  const localOnlyStatus = await service.inspectBundle('@miorin/dsh-atlas-local-only')
-  assert.equal(localOnlyStatus.mode, 'local')
-  assert.equal(localOnlyStatus.members[0].mode, 'local')
-  assert.equal(localOnlyStatus.members[0].bundledAvailable, false)
-  assert.equal(localOnlyStatus.members[0].canSwitchToNpm, false)
-  await assert.rejects(
-    () => service.switchMember('@miorin/dsh-atlas-local-only', '@miorin/m-local-only', 'npm'),
-    (err: unknown) => err instanceof LocalDevError && err.code === 'not-manageable',
-  )
-})
-
 test('uninstalls only disabled removable bundles and rechecks them under the shared write gate', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-uninstall-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -571,100 +351,44 @@ test('uninstalls only disabled removable bundles and rechecks them under the sha
   assert.deepEqual([...installed.keys()], [PACKAGE, 'turned-on', 'fixed', 'official'])
 })
 
-test('uninstalling a local aggregate keeps checkouts and leaves its overlay for the next Host start', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-uninstall-overlay-')))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const profileDir = join(root, 'profiles', 'demo')
-  const workspaceDir = join(root, 'workspace')
-  mkdirSync(profileDir, { recursive: true })
-  const localAgg = join(workspaceDir, 'dsh-atlas-demo')
-  const localMember = join(workspaceDir, 'm-one')
-  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.2.0', {
-    patch: `- insert:\n    - id: m-one\n      name: "@miorin/m-one"\n    - id: dsh-atlas-demo\n      name: "@miorin/dsh-atlas-demo"\n`,
-    dependencies: { '@miorin/m-one': '0.1.0' },
-    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/m-one'] },
-  })
-  createBundleDir(localMember, '@miorin/m-one', '0.1.1')
-  const { manager, installed } = createMemoryManager(profileDir, new Map())
-  await manager.installBundle(`link:${localAgg}`, { enabled: false })
-  const createService = () => new LocalDevService({ manager, profileDir, getWorkspaceDir: () => workspaceDir })
-  const overlay = (await createService().switchSource('@miorin/dsh-atlas-demo', 'local')).activeOverlayDir!
-  assert.equal(existsSync(overlay), true)
-
-  // Uninstall can be this Host's first request, so startup cleanup must not mistake the live overlay for a leftover.
-  const service = createService()
-  await service.uninstall('@miorin/dsh-atlas-demo')
-  await service.overview()
-  assert.equal(installed.size, 0)
-  assert.equal(existsSync(overlay), true)
-
-  await createService().overview()
-  assert.equal(existsSync(overlay), false)
-  for (const dir of [localAgg, localMember]) assert.equal(existsSync(join(dir, 'package.json')), true)
-})
-
-test('restores previous bundle and cleans failed overlays on switch failure', async t => {
+test('restores the previous source when a switch fails', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-rb-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
   const profileDir = join(root, 'profile')
   const workspaceDir = join(root, 'workspace')
   mkdirSync(profileDir, { recursive: true })
-  const regAgg = join(root, 'reg', 'agg@0.1.0')
-  const aggDef = {
-    patch: `- insert:\n    - id: m-one\n      name: "@miorin/m-one"\n    - id: dsh-atlas-demo\n      name: "@miorin/dsh-atlas-demo"\n`,
-    aggregate: { version: 1 as const, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/m-one'] },
-  }
-  createBundleDir(regAgg, '@miorin/dsh-atlas-demo', '0.1.0', aggDef)
-  createBundleDir(join(workspaceDir, 'dsh-atlas-demo'), '@miorin/dsh-atlas-demo', '0.2.0', aggDef)
-  createBundleDir(join(workspaceDir, 'm-one'), '@miorin/m-one', '0.1.1')
+  const regDemo = join(root, 'reg', 'demo@0.1.0')
+  const localDemo = join(workspaceDir, 'dsh-demo')
+  createBundleDir(regDemo, '@miorin/dsh-demo', '0.1.0')
+  createBundleDir(localDemo, '@miorin/dsh-demo', '0.2.0')
 
-  const registry = new Map([['@miorin/dsh-atlas-demo@0.1.0', regAgg]])
-  const { manager, installed } = createMemoryManager(profileDir, registry)
-  await manager.installBundle('@miorin/dsh-atlas-demo@0.1.0', { enabled: true })
+  const { manager, installed } = createMemoryManager(profileDir, new Map([['@miorin/dsh-demo@0.1.0', regDemo]]))
+  await manager.installBundle('@miorin/dsh-demo@0.1.0', { enabled: true })
 
   const origInstall = manager.installBundle.bind(manager)
-  let failLinks = true
-  let failRegistry = false
+  let failing: 'link' | 'registry' = 'link'
   manager.installBundle = async (spec, opts) => {
-    if (failLinks && spec.startsWith('link:')) {
-      return { application: 'failed', changed: false, error: { code: 'operation-error', diagnostic: 'simulated local fail' } }
-    }
-    if (failRegistry && !spec.startsWith('link:')) {
-      return { application: 'failed', changed: false, error: { code: 'operation-error', diagnostic: 'simulated npm 404' } }
+    if (spec.startsWith('link:') === (failing === 'link')) {
+      return { application: 'failed', changed: false, error: { code: 'operation-error', diagnostic: `simulated ${failing} failure` } }
     }
     return origInstall(spec, opts)
   }
-
-  const service = new LocalDevService({
-    manager,
-    profileDir,
-    getWorkspaceDir: () => workspaceDir,
-  })
-
-  // 1. npm -> local fails: restores npm bundle and deletes the failed newly built overlay.
-  await assert.rejects(
-    () => service.switchSource('@miorin/dsh-atlas-demo', 'local'),
-    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed',
+  const service = new LocalDevService({ manager, profileDir, getWorkspaceDir: () => workspaceDir })
+  const failsTo = (mode: 'npm' | 'local') => assert.rejects(
+    () => service.switchSource('@miorin/dsh-demo', mode),
+    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed' && err.message.includes(`simulated ${failing} failure`),
   )
-  assert.equal(installed.get('@miorin/dsh-atlas-demo')?.source, '@miorin/dsh-atlas-demo@0.1.0')
-  assert.equal(installed.get('@miorin/dsh-atlas-demo')?.enabled, true)
 
-  // Switch successfully to local overlay, then simulate npm failure on local -> npm.
-  failLinks = false
-  const localStatus = await service.switchSource('@miorin/dsh-atlas-demo', 'local')
-  const activeOverlay = localStatus.activeOverlayDir!
-  assert.equal(existsSync(activeOverlay), true)
+  await failsTo('local')
+  assert.equal(installed.get('@miorin/dsh-demo')?.source, '@miorin/dsh-demo@0.1.0')
+  assert.equal(installed.get('@miorin/dsh-demo')?.enabled, true)
 
-  // 2. local -> npm fails (e.g. unpublished package): preserves overlay on disk and restores local bundle.
-  failRegistry = true
-  await assert.rejects(
-    () => service.switchSource('@miorin/dsh-atlas-demo', 'npm'),
-    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed',
-  )
-  assert.equal(existsSync(activeOverlay), true)
-  assert.equal(installed.get('@miorin/dsh-atlas-demo')?.source, `link:${activeOverlay}`)
-  assert.equal(installed.get('@miorin/dsh-atlas-demo')?.enabled, true)
+  failing = 'registry'
+  assert.equal((await service.switchSource('@miorin/dsh-demo', 'local')).mode, 'local')
+  await failsTo('npm')
+  assert.equal(installed.get('@miorin/dsh-demo')?.source, `link:${localDemo}`)
+  assert.equal(installed.get('@miorin/dsh-demo')?.enabled, true)
 })
 
 test('host route registers on connection.fetch without calling connection.admit', async t => {
@@ -834,40 +558,17 @@ test('local -> npm resolves DSH release-train compatible versions and rejects de
   assert.deepEqual(installCalls.at(-1), { spec: '@miorin/dsh-atlas-demo@0.2.1', registry: customRegistry })
 })
 
-test('detects and rebuilds stale full-local overlays and blocks destructive local -> npm switches on unreleased DSH trains', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-stale-')))
+test('refuses local -> npm before removing anything when no release supports the running DSH', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-unreleased-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
   const profileDir = join(root, 'profiles', 'desktop')
   const workspaceDir = join(root, 'workspace')
   mkdirSync(profileDir, { recursive: true })
-
-  const localAgg = join(workspaceDir, 'dsh-atlas-demo')
-  createBundleDir(join(workspaceDir, 'member-a'), '@miorin/member-a', '0.1.2', {
-    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
-  })
-  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.1.2', {
-    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
-    dependencies: { '@miorin/member-a': '0.1.2' },
-    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
-  })
-
-  const { manager: baseManager, installed, ops } = createMemoryManager(profileDir, new Map())
-  let simulateIncompatibleError = false
-  const manager: PluginManagerLike = {
-    ...baseManager,
-    async listBundles() {
-      const list = await baseManager.listBundles()
-      return list.map(item => (
-        simulateIncompatibleError && item.name === '@miorin/dsh-atlas-demo'
-          ? { ...item, error: { code: 'incompatible-version' as const } }
-          : item
-      ))
-    },
-  }
-
-  // Install initial 0.2.3 full-local overlay.
-  await manager.installBundle(`link:${localAgg}`, { enabled: true })
+  const localDemo = join(workspaceDir, 'dsh-demo')
+  createBundleDir(localDemo, '@miorin/dsh-demo', '0.1.2', { enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0' })
+  const { manager, installed, ops } = createMemoryManager(profileDir, new Map())
+  await manager.installBundle(`link:${localDemo}`, { enabled: true })
   const service = new LocalDevService({
     manager,
     profileDir,
@@ -890,131 +591,11 @@ test('detects and rebuilds stale full-local overlays and blocks destructive loca
     })) as unknown as typeof fetch,
   })
 
-  // Promote direct link to managed overlay.
-  await manager.removeBundle('@miorin/dsh-atlas-demo')
-  await manager.installBundle(`link:${localAgg}`, { enabled: true })
-  const regDir = join(root, 'reg', 'demo@0.1.2')
-  createBundleDir(regDir, '@miorin/dsh-atlas-demo', '0.1.2', {
-    enginesDsh: '>=0.2.3-alpha.4 <0.2.4-0',
-    dependencies: { '@miorin/member-a': '0.1.2' },
-    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
-  })
-  const { manager: aggManager, installed: aggInstalled, ops: aggOps } = createMemoryManager(
-    profileDir,
-    new Map([['@miorin/dsh-atlas-demo@0.1.2', regDir]]),
-  )
-  let aggBundleError = false
-  const wrappedAggManager: PluginManagerLike = {
-    ...aggManager,
-    async listBundles() {
-      const list = await aggManager.listBundles()
-      return list.map(item => (
-        aggBundleError && item.name === '@miorin/dsh-atlas-demo'
-          ? { ...item, error: { code: 'incompatible-version' as const } }
-          : item
-      ))
-    },
-  }
-  await wrappedAggManager.installBundle('@miorin/dsh-atlas-demo@0.1.2', { enabled: true })
-  const aggService = new LocalDevService({
-    manager: wrappedAggManager,
-    profileDir,
-    dshVersion: '0.3.0-alpha.1',
-    getWorkspaceDir: () => workspaceDir,
-    fetchImpl: (async () => ({
-      ok: true,
-      status: 200,
-      async json() {
-        return {
-          'dist-tags': { latest: '0.1.2', 'dsh-0.2.3': '0.1.2' },
-          versions: {
-            '0.1.2': {
-              engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' },
-              dsh: { bundle: { patch: './cordis.patch.yml' } },
-            },
-          },
-        }
-      },
-    })) as unknown as typeof fetch,
-  })
-
-  const freshOverlay = await aggService.switchSource('@miorin/dsh-atlas-demo', 'local')
-  const oldOverlayDir = freshOverlay.activeOverlayDir!
-  assert.equal(freshOverlay.overlayStale, undefined)
-  assert.equal(freshOverlay.canSwitchToLocal, false)
-
-  // Workspace checkout migrates to DSH 0.3.0-alpha.1 while overlay still carries 0.2.3 engines.dsh.
-  createBundleDir(join(workspaceDir, 'member-a'), '@miorin/member-a', '0.1.2', {
-    enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0',
-  })
-  createBundleDir(localAgg, '@miorin/dsh-atlas-demo', '0.1.2', {
-    enginesDsh: '>=0.3.0-alpha.1 <0.3.1-0',
-    dependencies: { '@miorin/member-a': '0.1.2' },
-    aggregate: { version: 1, runtimeRowId: 'dsh-atlas-demo', plugins: ['@miorin/member-a'] },
-  })
-  aggBundleError = true
-
-  const staleStatus = await aggService.inspectBundle('@miorin/dsh-atlas-demo')
-  assert.equal(staleStatus.overlayStale, true)
-  assert.equal(staleStatus.canSwitchToLocal, true)
-
-  // Trying local -> npm while npm has no 0.3.0-compatible release fails BEFORE removeBundle.
-  aggOps.length = 0
+  ops.length = 0
   await assert.rejects(
-    () => aggService.switchSource('@miorin/dsh-atlas-demo', 'npm'),
+    () => service.switchSource('@miorin/dsh-demo', 'npm'),
     (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed' && /0\.3\.0-alpha\.1/.test(err.message),
   )
-  assert.deepEqual(aggOps, [])
-  assert.equal(aggInstalled.get('@miorin/dsh-atlas-demo')?.source, `link:${oldOverlayDir}`)
-
-  // Rebuilding in place via switchSource(..., 'local') writes new 0.3.0 overlay and GCs old overlay.
-  aggBundleError = false
-  const rebuilt = await aggService.switchSource('@miorin/dsh-atlas-demo', 'local')
-  assert.notEqual(rebuilt.activeOverlayDir, oldOverlayDir)
-  assert.equal(existsSync(oldOverlayDir), false)
-  assert.equal(rebuilt.overlayStale, undefined)
-  assert.equal(rebuilt.canSwitchToLocal, false)
-  const rebuiltPkg = JSON.parse(readFileSync(join(rebuilt.activeOverlayDir!, 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
-  assert.equal(rebuiltPkg.engines?.dsh, '>=0.3.0-alpha.1 <0.3.1-0')
-
-  // Offline local -> npm failure on a stale overlay whose previousSpec is rejected falls back to rebuilding fresh overlay.
-  const staleOverlayDir = rebuilt.activeOverlayDir!
-  writeFileSync(join(staleOverlayDir, 'package.json'), `${JSON.stringify({
-    ...JSON.parse(readFileSync(join(staleOverlayDir, 'package.json'), 'utf8')),
-    engines: { dsh: '>=0.2.3-alpha.4 <0.2.4-0' },
-  }, null, 2)}\n`)
-  const origAggInstall = wrappedAggManager.installBundle.bind(wrappedAggManager)
-  wrappedAggManager.installBundle = async (spec, opts) => {
-    if (!spec.startsWith('link:')) {
-      return { application: 'failed', changed: false, error: { code: 'incompatible-version', diagnostic: 'npm 0.2.3 rejected' } }
-    }
-    const pkg = JSON.parse(readFileSync(join(spec.slice(5), 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
-    if (pkg.engines?.dsh?.includes('0.2.3')) {
-      return { application: 'failed', changed: false, error: { code: 'incompatible-version', diagnostic: 'stale overlay rejected' } }
-    }
-    return origAggInstall(spec, opts)
-  }
-  const offlineService = new LocalDevService({
-    manager: wrappedAggManager,
-    profileDir,
-    dshVersion: '0.3.0-alpha.1',
-    getWorkspaceDir: () => workspaceDir,
-    fetchImpl: (async () => { throw new Error('offline') }) as unknown as typeof fetch,
-  })
-  await assert.rejects(
-    () => offlineService.switchSource('@miorin/dsh-atlas-demo', 'npm'),
-    (err: unknown) => err instanceof LocalDevError && err.code === 'switch-failed',
-  )
-  const recovered = aggInstalled.get('@miorin/dsh-atlas-demo')
-  assert.ok(recovered, 'bundle must remain installed after stale-overlay restore fallback')
-  assert.notEqual(recovered.source, `link:${staleOverlayDir}`)
-  const recoveredPkg = JSON.parse(readFileSync(join(recovered.source.slice(5), 'package.json'), 'utf8')) as { engines?: { dsh?: string } }
-  assert.equal(recoveredPkg.engines?.dsh, '>=0.3.0-alpha.1 <0.3.1-0')
-  assert.equal(existsSync(staleOverlayDir), false)
-
-  // Suppress unused locals from initial setup block check.
-  assert.equal(typeof service.overview, 'function')
-  assert.equal(installed.size, 1)
-  assert.equal(simulateIncompatibleError, false)
-  assert.ok(ops.length > 0)
+  assert.deepEqual(ops, [])
+  assert.equal(installed.get('@miorin/dsh-demo')?.source, `link:${localDemo}`)
 })

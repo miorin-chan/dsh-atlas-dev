@@ -17,7 +17,6 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import type { BundleMatch } from '../lib/bundle-search.js'
 import {
   canUninstall,
   ENTRY_ID,
@@ -29,7 +28,7 @@ import {
   type LocalDevOverview,
   type LocalDevRequest,
 } from '../lib/local-dev-types.js'
-import { describeMatch } from '../lib/search-match.js'
+import { describeMatch, type Match } from '../lib/search-match.js'
 import { BundleSearch, useBundleSearch } from './bundle-search.js'
 import { UninstallButton, useBundleUninstall } from './bundle-uninstall.js'
 import { PluginsCollections } from './collections.js'
@@ -38,14 +37,10 @@ import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
   BundleRowIcon,
-  ChevronArrow,
-  CountPill,
-  ExpandAllIcon,
   listAllBundles,
   LocalDevBadge,
   LocalDevDetailAction,
   LocalDevDetailSection,
-  MemberLocalDevList,
   OpenDetailsIcon,
   RuntimeDiagnosticsList,
   RuntimeDiagnosticsPill,
@@ -78,7 +73,6 @@ type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage'>>
 type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps
 type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
-type BusyTarget = { readonly packageName: string; readonly memberName?: string }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -162,13 +156,11 @@ export function apply(ctx: ClientContext): void {
     idPrefix,
     workspaceDirValid,
     busy,
-    busyTarget,
+    switching,
     canSwitch,
     canRemove,
     uninstalling,
     openPackage,
-    isExpanded,
-    onToggleExpand,
     faultCount,
     error,
     onAction,
@@ -176,41 +168,26 @@ export function apply(ctx: ClientContext): void {
   }: {
     readonly status: BundleLocalDevStatus
     readonly bundleInfo?: BundleInfo
-    readonly hit?: BundleMatch
+    readonly hit?: Match
     readonly reasonLabel: ReasonLabel
     readonly switches: PluginSwitches
     readonly title: string
     readonly idPrefix: string
     readonly workspaceDirValid: boolean
     readonly busy: boolean
-    readonly busyTarget?: BusyTarget
+    readonly switching: boolean
     readonly canSwitch: boolean
     readonly canRemove: boolean
     readonly uninstalling: boolean
     readonly openPackage?: PluginTabProps['openPackage']
-    readonly isExpanded: boolean
-    readonly onToggleExpand?: () => void
     readonly faultCount: number
     readonly error?: { readonly code: LocalDevErrorCode; readonly detail?: string }
     readonly onAction: (request: LocalDevRequest) => void
     readonly onUninstall: () => void
   }) {
     const row = useRef<HTMLLIElement>(null)
-    const canExpand = status.isAggregate && status.members.length > 0 && onToggleExpand !== undefined
-    // A heading-only keyword match can still expand the entire bundle.
-    const fullMemberList = !hit || hit.members.size === status.members.length || (canExpand && !hit.members.size)
-    const membersBodyId = `${idPrefix}-members`
-    const isRowBusy = busyTarget?.packageName === status.packageName
-    const isBundleBusy = isRowBusy && busyTarget?.memberName === undefined
-    const busyMemberName = isRowBusy ? busyTarget?.memberName : undefined
     const toggle = switches.bundle(bundleInfo, title)
-    const match = hit && describeMatch(hit.heading, title)
-    const heading = (
-      <>
-        <span>{marked(title, match?.title)}</span>
-        {status.isAggregate && status.members.length > 0 && <CountPill status={status} />}
-      </>
-    )
+    const match = hit && describeMatch(hit, title)
 
     return (
       <li
@@ -226,23 +203,10 @@ export function apply(ctx: ClientContext): void {
           <BundleRowIcon
             src={bundleInfo?.meta?.icon || undefined}
             size={24}
-            onPress={canExpand ? onToggleExpand : undefined}
           />
           <div className="dsh-atlas-dev-copy">
             <div className="dsh-atlas-dev-label">
-              {canExpand ? (
-                <button
-                  type="button"
-                  className="dsh-atlas-dev-expand-toggle"
-                  data-atlas-dev-expand={status.packageName}
-                  aria-expanded={isExpanded}
-                  aria-controls={membersBodyId}
-                  onClick={onToggleExpand}
-                >
-                  {heading}
-                  <ChevronArrow className="dsh-atlas-dev-chevron" />
-                </button>
-              ) : heading}
+              <span>{marked(title, match?.title)}</span>
               {status.installed && openPackage && (
                 <OpenBundleButton packageName={status.packageName} title={title} openPackage={openPackage} />
               )}
@@ -261,12 +225,7 @@ export function apply(ctx: ClientContext): void {
                 {t('localCheckoutUnavailable')}
               </p>
             )}
-            {status.overlayStale && (
-              <p className="dsh-atlas-dev-status" data-stale="">
-                {t('overlayStaleHint')}
-              </p>
-            )}
-            {isRowBusy && (
+            {switching && (
               <p className="dsh-atlas-dev-status" role="status">{t('localDevWorking')}</p>
             )}
             {uninstalling && (
@@ -286,19 +245,7 @@ export function apply(ctx: ClientContext): void {
           </div>
 
           <div className="dsh-atlas-dev-control">
-            {(isBundleBusy || uninstalling) && <StateDot state="ongoing" size={14} />}
-            {status.mode === 'local' && status.canSwitchToLocal && fullMemberList && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="dsh-atlas-dev-promote"
-                data-atlas-dev-promote={status.packageName}
-                disabled={busy || !canSwitch}
-                onClick={() => onAction({ action: 'switch', packageName: status.packageName, mode: 'local' })}
-              >
-                {t(status.overlayStale && !status.members.some(m => m.mode !== 'local') ? 'rebuildLocalOverlay' : 'switchAllToLocal')}
-              </Button>
-            )}
+            {(switching || uninstalling) && <StateDot state="ongoing" size={14} />}
             {canRemove && bundleInfo && canUninstall(bundleInfo) && (
               <UninstallButton
                 packageName={status.packageName}
@@ -327,30 +274,6 @@ export function apply(ctx: ClientContext): void {
             {toggle}
           </div>
         </div>
-
-        {canExpand && isExpanded && (
-          <div
-            id={membersBodyId}
-            className="dsh-atlas-dev-members-body"
-            data-atlas-dev-members-body={status.packageName}
-          >
-            <MemberLocalDevList
-              status={status}
-              bundleInfo={bundleInfo}
-              hits={hit?.members}
-              reasonLabel={reasonLabel}
-              switches={switches}
-              resolveText={resolveText}
-              busy={busy}
-              busyMemberName={busyMemberName}
-              canSwitch={canSwitch}
-              idPrefix={idPrefix}
-              diagnostics={diagnostics}
-              t={t}
-              onAction={onAction}
-            />
-          </div>
-        )}
       </li>
     )
   }
@@ -374,7 +297,7 @@ export function apply(ctx: ClientContext): void {
     const [inventoryFailed, setInventoryFailed] = useState(false)
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<{ readonly code: LocalDevErrorCode; readonly detail?: string }>()
-    const [busyTarget, setBusyTarget] = useState<BusyTarget>()
+    const [busyTarget, setBusyTarget] = useState<string>()
     const [collectionsBusy, setCollectionsBusy] = useState(false)
     const [switchError, setSwitchError] = useState<{ readonly packageName: string; readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [tick, setTick] = useState(0)
@@ -457,10 +380,7 @@ export function apply(ctx: ClientContext): void {
     async function runAction(request: LocalDevRequest) {
       if (busy || !canSwitch) return
       const pkgName = 'packageName' in request ? request.packageName : PACKAGE
-      setBusyTarget({
-        packageName: pkgName,
-        ...(request.action === 'switch-member' ? { memberName: request.memberName } : {}),
-      })
+      setBusyTarget(pkgName)
       setSwitchError(undefined)
       try {
         const response = await requestLocalDev<BundleLocalDevStatus>(request)
@@ -478,34 +398,9 @@ export function apply(ctx: ClientContext): void {
       const info = bundleMeta.get(packageName)
       return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
-    const search = useBundleSearch(overview?.bundles, bundleMeta, canListPlugins ? plugins : undefined)
-    const { result, visible, expandable, allExpanded } = search
+    const search = useBundleSearch(overview?.bundles, bundleMeta)
+    const { result, visible } = search
     const reasonLabel = useReasonLabel(localeSnapshot().active, t)
-    // A batch rebuild changes every source in a package, including members outside a search.
-    const staleBundles = result ? [] : visible.filter(item => item.mode === 'local' && item.overlayStale && item.canSwitchToLocal)
-
-    async function rebuildAllStale() {
-      if (busy || !canSwitch || staleBundles.length === 0) return
-      setSwitchError(undefined)
-      try {
-        for (const item of staleBundles) {
-          setBusyTarget({ packageName: item.packageName })
-          const response = await requestLocalDev<BundleLocalDevStatus>({
-            action: 'switch',
-            packageName: item.packageName,
-            mode: 'local',
-          })
-          if (!response.ok) {
-            setSwitchError({ packageName: item.packageName, code: response.error, detail: response.detail })
-            return
-          }
-        }
-      } finally {
-        setBusyTarget(undefined)
-        emitUpdate()
-      }
-    }
-
     const showWorkspaceHelp = !pathValid
       || Boolean(overview?.workspaceDirIssue)
       || workspaceDir.trim() === ''
@@ -583,10 +478,10 @@ export function apply(ctx: ClientContext): void {
 
         {!!overview?.bundles.length && <BundleSearch search={search} t={t} />}
         {inventoryRetry}
-        {result && busyTarget && !result.matches.has(busyTarget.packageName) && (
-          <p className="dsh-atlas-dev-status" role="status">{resolveTitle(busyTarget.packageName)} · {t('localDevWorking')}</p>
+        {result && busyTarget && !result.has(busyTarget) && (
+          <p className="dsh-atlas-dev-status" role="status">{resolveTitle(busyTarget)} · {t('localDevWorking')}</p>
         )}
-        {result && switchError && !result.matches.has(switchError.packageName) && (
+        {result && switchError && !result.has(switchError.packageName) && (
           <p className="dsh-atlas-dev-status" role="alert" data-error="">
             {resolveTitle(switchError.packageName)} · {t(localDevErrorKey(switchError.code))}
             {switchError.detail ? ` (${switchError.detail})` : ''}
@@ -595,31 +490,6 @@ export function apply(ctx: ClientContext): void {
 
         <div className="dsh-atlas-dev-heading-row">
           <h4 className="dsh-atlas-dev-heading" id={listId}>{t('installedBundles')}</h4>
-          {expandable.length > 0 && (
-            <Tooltip label={t(allExpanded ? 'collapseAll' : 'expandAll')} side="right" portal delayMs={300} focusDelayMs={300}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="dsh-atlas-dev-expand-all"
-                data-atlas-dev-expand-all=""
-                aria-label={t(allExpanded ? 'collapseAll' : 'expandAll')}
-                icon={<ExpandAllIcon expanded={allExpanded} />}
-                onClick={search.toggleAll}
-              />
-            </Tooltip>
-          )}
-          {staleBundles.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="dsh-atlas-dev-rebuild-all"
-              data-atlas-dev-rebuild-all=""
-              disabled={busy || !canSwitch}
-              onClick={() => { void rebuildAllStale() }}
-            >
-              {t('rebuildAllStaleOverlays', { count: staleBundles.length })}
-            </Button>
-          )}
         </div>
 
         {loading && overview === undefined ? (
@@ -640,20 +510,18 @@ export function apply(ctx: ClientContext): void {
                 key={status.packageName}
                 status={status}
                 bundleInfo={bundleMeta.get(status.packageName)}
-                hit={result?.matches.get(status.packageName)}
+                hit={result?.get(status.packageName)}
                 reasonLabel={reasonLabel}
                 switches={switches}
                 title={resolveTitle(status.packageName)}
                 idPrefix={`${listId}-b-${index}`}
                 workspaceDirValid={overview?.workspaceDirValid ?? false}
                 busy={busy}
-                busyTarget={busyTarget}
+                switching={busyTarget === status.packageName}
                 canSwitch={canSwitch}
                 canRemove={canRemove}
                 uninstalling={removal.pending === status.packageName}
                 openPackage={openPackage}
-                isExpanded={search.expanded(status.packageName)}
-                onToggleExpand={expandable.includes(status.packageName) ? () => search.toggle(status.packageName) : undefined}
                 faultCount={countBundleFaults(status)}
                 error={switchError?.packageName === status.packageName ? switchError : undefined}
                 onAction={req => { void runAction(req) }}
@@ -776,15 +644,12 @@ export function apply(ctx: ClientContext): void {
         name: DETAIL_SECTION_SLOT,
         id: PACKAGE,
         locale: NS,
-      }, ({ subject, t: slotT, useRemoteAccess }: DetailSwitchSlotProps & { t: DevPanelLocale }) => (
+      }, ({ subject, t: slotT }: PluginDetailProps & { t: DevPanelLocale }) => (
         <LocalDevDetailSection
           subject={subject}
           store={detailStore}
           diagnostics={diagnostics}
           t={slotT}
-          canSwitch={useCanSwitch(useRemoteAccess)}
-          manager={manager}
-          resolveText={resolveText}
         />
       )),
     )

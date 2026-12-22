@@ -433,12 +433,12 @@ test('turning a collection on enables prerequisite bundles first and only change
   const collectionStore = memoryStore()
   const collection = collectionWith('22222222-2222-4222-8222-222222222222', [
     { kind: 'bundle', packageName: '@scope/target-bundle' },
-    { kind: 'row', packageName: '@scope/aggregate', rowId: 'wanted' },
+    { kind: 'row', packageName: '@scope/kit', rowId: 'wanted' },
     { kind: 'row', packageName: '@scope/standalone', rowId: 'solo' },
   ])
   await collectionStore.put(collection)
   const { service, manager } = controller(collectionStore, [
-    { name: '@scope/aggregate', enabled: false, rows: [
+    { name: '@scope/kit', enabled: false, rows: [
       { rowId: 'wanted', moduleName: '@scope/wanted', enabled: false },
       { rowId: 'sibling', moduleName: '@scope/sibling', enabled: false },
     ] },
@@ -452,20 +452,20 @@ test('turning a collection on enables prerequisite bundles first and only change
   const operation = await waitForDone(service)
   assert.equal(operation.failed, false)
   assert.deepEqual(manager.calls, [
-    'bundle:@scope/aggregate:true',
+    'bundle:@scope/kit:true',
     'bundle:@scope/target-bundle:true',
-    'plugin:@scope/aggregate#wanted:true',
+    'plugin:@scope/kit#wanted:true',
     'plugin:@scope/standalone#solo:true',
   ])
-  assert.equal(manager.rowStates.get('@scope/aggregate#wanted'), true)
-  assert.equal(manager.rowStates.get('@scope/aggregate#sibling'), false)
+  assert.equal(manager.rowStates.get('@scope/kit#wanted'), true)
+  assert.equal(manager.rowStates.get('@scope/kit#sibling'), false)
   assert.equal(manager.rowStates.get('@scope/standalone#solo'), true)
   assert.deepEqual(
     operation.results.map(result => [result.role, result.target.kind, result.target.packageName, result.outcome]),
     [
-      ['prerequisite', 'bundle', '@scope/aggregate', 'applied'],
+      ['prerequisite', 'bundle', '@scope/kit', 'applied'],
       ['member', 'bundle', '@scope/target-bundle', 'applied'],
-      ['member', 'row', '@scope/aggregate', 'applied'],
+      ['member', 'row', '@scope/kit', 'applied'],
       ['member', 'row', '@scope/standalone', 'applied'],
     ],
   )

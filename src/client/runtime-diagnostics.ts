@@ -8,7 +8,7 @@
  *      - `ctx.get('modules')`: `importError(id)` + `entries.state` failures & live HMR subscription
  *      - passive `PerformanceObserver` (`long-animation-frame`, single-plugin URLs only)
  *   2. Authoritative `PluginCatalog` attribution (maps minified `registrant`, `locale`,
- *      `options.id`/`key`, and aggregate members to verified canonical packages & openable bundles).
+ *      `options.id`/`key`, and bundle components to verified canonical packages & openable bundles).
  *   3. Pure projection with explicit acknowledgement watermarks (`dismissedOverlaySeq` and
  *      `acknowledgedSeqById`) so clearing a fault never destroys crash evidence, never bumps
  *      `seq`, never re-opens a dismissed pill, and automatically resurfaces on recurrence.

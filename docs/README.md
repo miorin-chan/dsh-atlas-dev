@@ -2,9 +2,9 @@
 
 - [产品设计](../DESIGN.md)：定位、目标体验、边界与成功标准。
 - [使用说明](../README.zh.md) · [English README](../README.md)：插件安装、工作区路径配置及来源切换入口。
-- [已安装列表搜索](#已安装列表搜索)说明检索范围、状态判定与临时展开。
+- [已安装列表搜索](#已安装列表搜索)说明检索范围与状态判定。
 - [单项启停](#单项启停)：原生开关的状态来源、权限和刷新范围。
-- [就地卸载](#就地卸载)：显示条件、宿主复核和临时目录的清理时机。
+- [就地卸载](#就地卸载)：显示条件与宿主复核。
 - [插件集合与三段式开关](#插件集合与三段式开关)：集合存储、批量执行和面板交互契约。
 
 ## 定位与边界
@@ -20,39 +20,25 @@
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
   启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
   插件集合是独立的用户数据，通过宿主 `storageDomain` 按 profile 保存，不进入 `Config`；停用插件不会主动清空它。
-- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换其他 Atlas 插件、各 `dsh.aggregate` 聚合包及普通独立插件包的来源。
+- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换其他 Atlas 插件和普通插件包的来源。
 
-## 无状态切换与 Overlay 组装
+## 无状态切换
 
-Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提供 `overview`、`inspect`、`switch`、
-`switch-member` 与 `uninstall` 五个动作（卸载见[就地卸载](#就地卸载)）：
+Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提供 `overview`、`inspect`、
+`switch` 与 `uninstall` 四个动作（卸载见[就地卸载](#就地卸载)）：
 
 - **无状态单一事实源**：直接读取 DSH 的 `BundleInfo.source`（`link:` 判定为 `local`，
-  registry 判定为 `npm`）及已安装聚合包 `node_modules/<member>` 软链真实路径判定当前状态，不在磁盘写入 `state.json`。
-- **切换到本地（`mode: 'local'`）与陈旧 overlay 重建**：
-  - 独立插件包直接链接 `link:<localWorkspaceDir>/<basename>`；
-  - 聚合包在全部成员均已本地检出时，在 `<dshHome>/dsh-atlas-local-dev/overlays/<profile>/<safePkg>/overlay-*` 合成
-    全本地 overlay（置于 `profiles/` 目录外以便 DSH 运行时重定位热更新目录）；若部分成员仅存在于聚合包自带依赖中，
-    也可先直接链接 `link:<localWorkspaceDir>/<basename>`，随后再用 **全部切到本地** 升级为全本地 overlay。
-  - 当托管 overlay 处于本地模式时，`isOverlayStale` 比对已安装 overlay 与工作区检出的顶层清单（`version`、
-    `engines`、`peerDependencies`、`exports`、`dsh.aggregate`、`dsh.client`、`dsh.bundle.platforms`）、
-    构建入口文件字节（`index.js` / `client.js`）以及宿主 `BundleInfo.error`。
-    任一项漂移或报错即标记 `overlayStale: true` 并开放 `canSwitchToLocal`，
-    在总览页（含顶部「重建陈旧快照」批量按钮）与详情页顶部/分区支持原地重建并回收旧目录。
-- **上级本地门控的逐成员切换（`switch-member`）**：仅当聚合包本身处于 `local` 模式时开放；
-  将单个成员切到 `local` 会合成混合 overlay（本地成员链向 `<localWorkspaceDir>/<member>`，
-  其余 `npm` 成员链向 `<localWorkspaceDir>/<basename>/node_modules` 中的随包依赖）；
-  当全部成员切回 `npm` 时自动退回直接链接 `link:<localWorkspaceDir>/<basename>` 并回收旧 overlay。
+  registry 判定为 `npm`）判定当前状态，不在磁盘写入 `state.json`。
+- **切换到本地（`mode: 'local'`）**：把插件包直接链接到 `link:<localWorkspaceDir>/<basename>`。
+  来源以整包为单位，包含多个组件的插件包同样只链接一次。
 - **切回 npm（`mode: 'npm'`）**：先按当前运行的 DSH 版本查询宿主配置的注册表列表，
   优先解析兼容的 `dsh-<版本线>` dist-tag 或声明匹配 `engines.dsh` 的活跃 tag；
   若已成功读到注册表 packument 且确认不存在兼容当前 DSH 版本的发布包，则在卸载本地包之前直接拒绝切换以保住原安装。
   有可用目标（或离线回退至包名）时再执行移除与重装（保留原 `enabled` 状态；不需要先配置 `localWorkspaceDir`），
-  成功后保留当前进程用到的旧 overlay 直至再次切换回本地或 DSH 重启时清理；失败时尽最大努力恢复原安装，
-  若旧 overlay 本身已被当前 DSH 拒绝则在工作区可用时重建兼容 overlay 兜底。
-- **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，
-  覆盖可管理的 `bundle` 与可匹配的聚合成员 `row`，不按插件系列筛选。
-  父包处于 npm 模式时，成员只显示来源并提示先切换父包。
-  `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部保留成员管理和状态提示。
+  失败时尽最大努力恢复原安装。
+- **详情页联动**：全局 `plugins.detail.actions` 使用原生分段控件，覆盖可管理的 `bundle`，不按插件系列筛选。
+  组件行 `row` 跟随所属包，只显示运行诊断。
+  `plugins.detail.badge`、顶部控件与 `plugins.detail.section` 共用切换状态，底部只在有进度、错误或重启提示时出现。
   三个插槽均以 `@miorin/dsh-atlas-dev` 注册。
 - **运行期退槽与长帧显影**：由 `src/client/plugin-catalog.ts` 与 `src/client/runtime-diagnostics.ts` 按
   「原始采集 → 已安装目录归属 → 纯投影与确认水位」三层解耦实现，仅依赖公开的 `ctx.slots.onEntryError()`、
@@ -68,31 +54,26 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
 ## 已安装列表搜索
 
 [开发面板](../src/client/index.tsx)在工作区路径与已安装列表之间渲染[搜索框和筛选按钮](../src/client/bundle-search.tsx)。
-[搜索索引](../src/lib/bundle-search.ts)以来源总览的包和成员为准，沿用现有 `listBundles` 与 `listPlugins` 的结果。
-输入关键词、点选筛选条件和展开结果都在客户端完成，不额外读取清单。
+[搜索索引](../src/lib/bundle-search.ts)以来源总览的插件包为准，用现有 `listBundles` 的结果补充标题、描述和包内组件。
+输入关键词和点选筛选条件都在客户端完成，不额外读取清单。
 
 - [匹配逻辑](../src/lib/search-match.ts)、[高亮和命中依据](../src/client/search-evidence.tsx)及
   [筛选按钮](../src/client/search-filters.tsx)沿用工作区 `tools/dsh-plugin-ts` 的模块页模板，随开发插件独立打包。
   开发插件的[状态列表](../src/lib/search-state.ts)只包含「全部」「已启用」「已停用」。
-- 整包使用包开关。父包停用时子插件也视为停用。
-  父包开启但读取不到行状态时，该子插件只出现在「全部」，按状态筛选时提示信息不全。
-  匹配包名或包标题后，其余关键词和状态须落在同一行。
-  同一源码对应多行时，展示命中行并按源码计一次，开关仍按完整清单判定。
-- 搜索结果的展开状态独立保存。来源比例使用完整成员清单。
-  筛选期间收起批量重建入口，部分成员命中时也收起整包切到本地的快捷操作。
-  清空关键词并回到「全部」后恢复原来的展开状态和批量操作。
+- 状态筛选使用整包开关。包自身的文字匹配不全时，其余关键词须落在同一个组件行，避免把两个组件的词拼成一次命中。
+  命中组件时在包名下方显示命中依据。
 
 ## 单项启停
 
 「开发」页签和本插件详情页共用 `DevPanel`。
 面板通过 [共享开关](../src/client/plugin-switches.tsx) 展示状态点、状态文字和 DSH 原生 `Switch`。
-整包看 `BundleInfo.enabled`，子插件通过所属包的 `rowId` 找到当前 `entryId`，再从 `PluginInfo` 读取启用状态和运行阶段。
+整包看 `BundleInfo.enabled`，集合里的插件行通过所属包的 `rowId` 找到当前 `entryId`，
+再从 `PluginInfo` 读取启用状态和运行阶段。
 面板随包列表读取 `listPlugins()`，失去读取权限或读取失败时清空插件列表。
 清单请求失败时，面板或已打开的集合编辑器提供重试入口。
 重试只刷新状态，不重复写入。
 
-- 来源列表按 `moduleName` 的包名归属匹配聚合成员，多个插件行共用一个仓库时仍可换来源，无法据此代选一行启停。
-  其他包的原生详情页复用成员列表时只传入来源控件。
+- 来源列表只提供整包开关。包内组件的开关在集合大纲、集合编辑器和 DSH 原生详情页里。
 - 集合大纲与编辑器按集合成员的包名和行 ID 定位。关闭所属包后，子插件只显示已关闭。
   缺少写权限时禁用相应开关。自身、被阻止或已失效的集合成员保留原提示。
   无从确认当前入口时不提供开关。
@@ -114,9 +95,6 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
 - 宿主原样返回 `pluginManager.removeBundle` 的 `ChangeResult`，面板据此显示原生的失败原因或重启提示。
   所在行可能已经消失，所以结果用面板级 `Toast` 显示。
   无论成败都会重新读取清单。
-- 移除本地聚合包时保留它的 overlay。
-  当前进程加载过的模块仍可能经由该目录解析，下次切到本地或 DSH 重启后的首次读取会清理它，
-  与[切回 npm](#无状态切换与-overlay-组装) 的规则相同。
 
 ## 插件集合与三段式开关
 
@@ -221,31 +199,21 @@ npm run check
 集合逻辑的测试在 `test/collection-service.test.mts`、`test/collection-host.test.mts` 与 `test/client.test.mts`。
 开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。
 
-## 嵌套本地成员的宿主重载
-
-当前 DSH 宿主在重组配置时比较已加载的文件。检查范围包含当前 profile 及其直接链接指向的目录。
-本地聚合包的链接指向 overlay，成员又从 overlay 链到工作区，成员实际目录可能落在检查范围以外。
-客户端有单独的产物更新机制，因此两端可能执行不同版本。
-
-`src/lib/member-hmr.ts` 在开发插件启动、配置重组和插件管理器报告变化时核对链接。
-它仅处理本地聚合包声明的成员，要求嵌套链接解析到已配置工作区的对应同级仓库且包名一致。
-已有覆盖的目录直接复用。
-其余目录在当前 profile 的 `node_modules` 下各有一个 `.dsh-atlas-hmr-<摘要>` 链接，摘要来自目标绝对路径。
-链接覆盖整个成员目录，包括宿主入口和私有模块，不改变包名、安装来源、配置或启用状态。
-成员切回 npm、链接失效或停用开发插件时，仅清理名称和实际链接目标吻合的受管项。
-遇到同名文件时保留文件并记录警告。
-
-构建完成后，用 `plugin_manager` 的 `list_plugins` 找到已启用成员的 `entryId`，
-再执行 `set_plugin`，将 `target` 设为该编号，`enabled` 保持 `true`。
-重组可能同时更新其他已构建的插件。先确认相关工作已结束，再检查返回结果、警告及实际宿主行为。
-开发插件不自动触发重组，不改变宿主要求重启的模块限制。
-
 ## 验证记录
+
+### 2026-12-22 来源切换统一以插件包为单位
+
+DSH `0.3.0-rc.4` 下通过 42 项自动化测试和 `npm run check`。
+`switch-member` 请求现在按 `invalid-request` 拒绝。
+
+在一次性 Web profile 中把 `@miorin/dsh-workspace-switcher` 从本地切到 npm 再切回。
+profile 的依赖依次为 `link:`、`0.1.5` 和 `link:`，开关始终开启，控制台没有错误。
+包含四个组件的 `@miorin/dsh-mermaid-render` 只显示一行和一个来源控件，搜索 `mermaid` 可以找到它。
 
 ### 2026-12-20 就地卸载
 
 DSH `0.3.0-rc.4` 下通过 57 项自动化测试。
-覆盖按钮显示条件、取消与确认、写入互斥、宿主复核拒绝、失败与重启提示，以及 overlay 的保留和清理。
+覆盖按钮显示条件、取消与确认、写入互斥、宿主复核拒绝、失败与重启提示，以及当时聚合包合成目录的清理。
 
 在浅色和深色的一次性 Web profile 中检查「开发」页签。
 
@@ -253,30 +221,8 @@ DSH `0.3.0-rc.4` 下通过 57 项自动化测试。
   对话框按 Esc 关闭后焦点回到垃圾桶，安装记录不变。
 - 确认卸载后该行消失，profile 的 `package.json` 不再包含该包，源码目录保留。
   接着按 Tab 会移到原位置之后的控件。
-- 把聚合包的一个成员切到本地再整包卸载，成员行没有垃圾桶，卸载后 overlay 和两个源码目录都在。
 - 垃圾桶位于「npm｜本地」左侧。1280 像素宽度下，它出现时来源控件和开关的位置不变。
 - 1280、390 和 320 像素宽度下，按钮和开关均未超出面板，控制台没有错误。
-
-### 2026-12-20 聚合成员重载
-
-在 DSH `0.3.0-rc.4` 中，`npm test` 与 `npm run check` 各通过 54 项测试。
-在已构建的源码目录运行下列命令，可在独立临时配置档中复现对照和修复结果。
-
-```sh
-node fixtures/check-host-reload.mjs --control
-node fixtures/check-host-reload.mjs
-```
-
-仅修改嵌套成员私有模块，再应用相同启用状态。
-对照组仍返回 v1，启用开发插件的宿主返回 v2，配置内容保持一致。
-成员停启、开发插件停启、宿主进程退出和再次启动后，分别验证链接回收、重建和宿主入口更新。
-
-桌面生产实例的 8 个聚合包共 49 个本地成员，已有 9 个直接覆盖，补齐 40 个，未链入其他目录。
-在运行时与工作区两个聚合包中，分别为 ACP 路由模块和工作区默认预设入口加入临时观测点。
-一次原状态重组后，两处在同一宿主进程执行。
-恢复原构建并再次重组后，两处均已卸下，两个成员都保持激活。
-27 份运行产物及 3 份桌面配置与验证前的校验值一致。
-生产验证没有重启桌面应用。
 
 ### 2026-12-18 补齐集合图标
 

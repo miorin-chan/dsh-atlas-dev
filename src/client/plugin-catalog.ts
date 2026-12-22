@@ -145,12 +145,6 @@ export function createPluginCatalog(input: PluginCatalogInput = {}): PluginCatal
     if (bundleName === undefined) continue
     installedBundles.add(bundleName)
     knownPackages.add(bundleName)
-    if (status.isAggregate) {
-      for (const member of status.members) {
-        const memberName = normalizeCandidateBase(member.name)
-        if (memberName !== undefined) addMember(bundleName, memberName)
-      }
-    }
   }
 
   const packageToBundle = new Map<string, string>()
@@ -190,7 +184,7 @@ export function createPluginCatalog(input: PluginCatalogInput = {}): PluginCatal
  * Resolve structured fault clues against the live `PluginCatalog`.
  *
  * Guarantees that `bundleName` is only populated with a verified installed bundle
- * (mapping aggregate members to their parent bundle) and never with an unverified
+ * (mapping components to the bundle that contains them) and never with an unverified
  * slot `options.id` clue such as `acp-activity` or `orphan-widget`.
  */
 export function resolveFaultAttribution(clues: RawFaultClues, catalog: PluginCatalog): FaultAttribution {
@@ -252,7 +246,7 @@ export function resolveFaultAttribution(clues: RawFaultClues, catalog: PluginCat
   }
 }
 
-/** Return whether a resolved fault attribution belongs to a target bundle or aggregate member. */
+/** Return whether a resolved fault attribution belongs to a target bundle or one of its components. */
 export function matchesFaultTarget(
   attribution: Pick<FaultAttribution, 'packageName' | 'bundleName'>,
   target: FaultTargetQuery,
