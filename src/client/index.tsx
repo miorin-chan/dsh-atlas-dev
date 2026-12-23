@@ -33,6 +33,7 @@ import { BundleSearch, useBundleSearch } from './bundle-search.js'
 import { UninstallButton, useBundleUninstall } from './bundle-uninstall.js'
 import { PluginsCollections } from './collections.js'
 import { createDetailStore } from './detail-store.js'
+import { HELD_FOCUS_CSS } from './held-focus.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
@@ -554,7 +555,7 @@ export function apply(ctx: ClientContext): void {
     const canList = useRemoteAccess('pluginManager/listBundles')
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
-        <style>{PANEL_CSS + PLUGIN_SWITCH_CSS}</style>
+        <style>{PANEL_CSS + PLUGIN_SWITCH_CSS + HELD_FOCUS_CSS}</style>
         {canList
           ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} />
           : <p className="dsh-atlas-dev-status">{t('readDenied')}</p>}

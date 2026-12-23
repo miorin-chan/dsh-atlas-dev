@@ -53,6 +53,7 @@ import {
   saveCollection,
   toggleCollection,
 } from './collections-api.js'
+import { useHeldFocus } from './held-focus.js'
 import type { DevLabelKey } from './labels.js'
 import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
 import type { PluginSwitches } from './plugin-switches.js'
@@ -391,6 +392,7 @@ function CollectionRow({
 }) {
   const bodyId = useId()
   const stateId = useId()
+  const switchGroup = useHeldFocus<HTMLDivElement>()
   const total = collection.onCount + collection.offCount
   const hiddenCount = collection.members.filter(member => member.reason === 'hidden').length
   const notes: string[] = []
@@ -458,7 +460,7 @@ function CollectionRow({
           )}
           <span id={stateId} className="dsh-atlas-dev-sr-only">{collectionStateLabel(collection.state, t)}</span>
         </div>
-        <div className="dsh-atlas-dev-control">
+        <div className="dsh-atlas-dev-control" ref={switchGroup} tabIndex={-1}>
           {pendingTarget !== undefined && <StateDot state="ongoing" size={14} />}
           <Tooltip label={switchHint(collection.state, t)} side="top" portal delayMs={500} focusDelayMs={500}>
             <KnobTriSwitch

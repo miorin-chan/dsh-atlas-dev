@@ -1709,6 +1709,91 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
   }
 })
 
+test('a collection switch gets keyboard focus back after the refresh that follows a batch', async () => {
+  const id = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  let enabled = false
+  let operation: Record<string, unknown> | undefined
+  // The first read after a batch ends the request; the panel then rereads everything with its controls locked.
+  let readsUntilHold = Infinity
+  let reread = Promise.withResolvers<void>()
+
+  const body = { name: 'body' }
+  const page = { activeElement: body as object }
+  let locked = () => false
+  const switchNode = {
+    get disabled() { return locked() },
+    focus() { page.activeElement = switchNode },
+  }
+  const group = {
+    ownerDocument: page,
+    querySelector: () => switchNode,
+    focus() { page.activeElement = group },
+  }
+  /** Browsers drop focus from a button that is disabled when the next frame starts. */
+  const nextFrame = () => { if (page.activeElement === switchNode && switchNode.disabled) page.activeElement = body }
+
+  const { view, close } = await mountCollectionsPanel([{ name: 'alpha', rows: [] }], async request => {
+    if (request.action === 'toggle') {
+      enabled = request.command === 'on'
+      readsUntilHold = 1
+      operation = {
+        id: `operation-${request.command}`, collectionId: id, collectionName: 'One', command: request.command,
+        state: 'done', failed: false, startedAt: 1, finishedAt: 2,
+        results: [{ target: { kind: 'bundle', packageName: 'alpha' }, role: 'member', outcome: 'applied' }],
+      }
+      return operation
+    }
+    if (request.action !== 'snapshot') return undefined
+    if (readsUntilHold-- <= 0) await reread.promise
+    return {
+      available: true, catalog: [], operation,
+      collections: [{
+        id, name: 'One', revision: 1, createdAt: 1, state: enabled ? 'on' : 'off',
+        onCount: enabled ? 1 : 0, offCount: enabled ? 0 : 1, unavailableCount: 0, blockedCount: 0,
+        members: [{ target: { kind: 'bundle', packageName: 'alpha' }, status: enabled ? 'on' : 'off' }],
+      }],
+    }
+  }, { createNodeMock: node => node.props.className === 'dsh-atlas-dev-control' ? group : null })
+  const control = () => view.root.findByProps({ 'data-atlas-dev-collection': id }).findByProps({ role: 'checkbox' })
+  locked = () => control().props.disabled === true
+  const toggle = async (key: string) => {
+    reread = Promise.withResolvers<void>()
+    await act(async () => { control().props.onKeyDown({ key, preventDefault: () => {} }) })
+    await settle()
+    assert.equal(control().props.disabled, true, 'the reread locks the switch')
+    nextFrame()
+  }
+  const finish = async () => {
+    readsUntilHold = Infinity
+    reread.resolve()
+    await settle()
+    assert.equal(control().props.disabled, false)
+  }
+  try {
+    switchNode.focus()
+    await toggle('ArrowRight')
+    assert.equal(page.activeElement, group, 'focus waits beside the locked switch')
+    await finish()
+    assert.equal(page.activeElement, switchNode)
+
+    // Focus the user moved elsewhere in the meantime stays there.
+    const elsewhere = {}
+    await toggle('ArrowLeft')
+    page.activeElement = elsewhere
+    await finish()
+    assert.equal(page.activeElement, elsewhere)
+
+    // A refresh never pulls focus toward a switch that did not have it.
+    await toggle('ArrowRight')
+    assert.equal(page.activeElement, elsewhere)
+    await finish()
+    assert.equal(page.activeElement, elsewhere)
+  } finally {
+    reread.resolve()
+    close()
+  }
+})
+
 test('live switches refresh saved members and keep the editor search, selection, undo and draft independent', async () => {
   const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const row = { rowId: 'feature', entryId: 'runtime:31', moduleName: '@scope/widget', meta: { title: 'Widget' } }

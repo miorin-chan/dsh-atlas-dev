@@ -2,7 +2,8 @@ import type { BundleInfo, ClientRemote, PluginInfo } from '@deepseek-ai/dsh-api-
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { StateDot, Switch, Toast, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChangeResult, ManagementError } from '@deepseek-ai/dsh-plugin-manager/types'
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
+import { useHeldFocus } from './held-focus.js'
 
 type Translate = TranslateNS<'pluginManager'>
 type Target = { kind: 'bundle'; id: string } | { kind: 'row'; id: PluginInfo['entryId']; rowId: string }
@@ -71,19 +72,11 @@ function Control({ target, phase, checked, label, pending, disabled, hint, diagn
   pending: boolean; disabled: boolean; hint?: string; diagnostic?: string; onChange: (next: boolean) => void
 }) {
   const stateId = useId()
-  const group = useRef<HTMLSpanElement>(null)
-  // Disabled buttons lose keyboard focus. Keep it here only until the user moves on or the switch is ready.
+  const group = useHeldFocus<HTMLSpanElement>()
   function change(next: boolean) {
     if (disabled || next === checked) return
-    if (group.current?.querySelector('[role="switch"]:focus-visible')) group.current.focus({ preventScroll: true })
     onChange(next)
   }
-  useLayoutEffect(() => {
-    const node = group.current
-    if (!disabled && node && node.ownerDocument.activeElement === node) {
-      node.querySelector<HTMLButtonElement>('[role="switch"]')?.focus({ preventScroll: true })
-    }
-  }, [disabled])
   return <span className="dsh-plugin-switches" ref={group} tabIndex={-1} aria-busy={pending}
     data-plugin-toggle-bundle={target.kind === 'bundle' ? target.id : undefined}
     data-plugin-toggle-row={target.kind === 'row' ? target.rowId : undefined}>
