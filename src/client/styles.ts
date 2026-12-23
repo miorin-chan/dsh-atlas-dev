@@ -1,3 +1,5 @@
+import { knobTriSwitchCss } from '@miorin/dsh-plugin-knobs-ui'
+import { PACKAGE } from '../lib/local-dev-types.js'
 import { SEARCH_FILTER_CSS } from './search-filters.js'
 
 // Bundle row and collection outline patterns align with native Plugin Manager rows. See THIRD-PARTY-NOTICES.md.
@@ -541,7 +543,6 @@ const PANEL_RESPONSIVE_CSS = `
 }
 `
 
-// The three-state switch copies the native Switch geometry and tokens; see collection-switch.tsx.
 const COLLECTIONS_CSS = `
 .dsh-atlas-dev-collections {
   padding-top: 14px;
@@ -622,112 +623,6 @@ const COLLECTIONS_CSS = `
   overflow-wrap: anywhere;
 }
 
-/* Three-state switch: the native Switch's 20px capsule, 16px thumb and 16px step, with a third stop. */
-.dsh-atlas-dev-triswitch {
-  --dsh-atlas-dev-switch-step: 16px;
-  box-sizing: border-box;
-  position: relative;
-  flex: 0 0 auto;
-  display: block;
-  width: calc(var(--dsh-atlas-dev-switch-step) * 2 + 20px);
-  height: 20px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--dsw-alias-border-l3);
-  cursor: pointer;
-  touch-action: pan-y;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.dsh-atlas-dev-triswitch-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(20px + var(--dsh-atlas-dev-switch-pos, 0) * var(--dsh-atlas-dev-switch-step) * 2);
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--dsw-alias-brand-primary);
-  opacity: clamp(0, calc(var(--dsh-atlas-dev-switch-pos, 0) * 6), 1);
-  pointer-events: none;
-  transition: width 140ms ease, opacity 140ms ease;
-}
-.dsh-atlas-dev-triswitch-stop {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 4px;
-  height: 4px;
-  margin: -2px 0 0 -2px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--dsw-alias-switch-thumb);
-  opacity: 0.55;
-  pointer-events: none;
-  transition: opacity 140ms ease;
-}
-.dsh-atlas-dev-triswitch[data-state='on'] .dsh-atlas-dev-triswitch-stop {
-  background: var(--dsw-alias-label-primary-foreground);
-  opacity: 0.4;
-}
-.dsh-atlas-dev-triswitch[data-state='mixed'] .dsh-atlas-dev-triswitch-stop,
-.dsh-atlas-dev-triswitch[data-dragging] .dsh-atlas-dev-triswitch-stop {
-  opacity: 0;
-}
-.dsh-atlas-dev-triswitch-thumb {
-  position: absolute;
-  top: 2px;
-  left: calc(2px + var(--dsh-atlas-dev-switch-pos, 0) * var(--dsh-atlas-dev-switch-step) * 2);
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--dsw-alias-switch-thumb);
-  pointer-events: none;
-  transition: left 140ms ease, background-color 140ms ease;
-}
-.dsh-atlas-dev-triswitch[data-state='on'] .dsh-atlas-dev-triswitch-thumb,
-.dsh-atlas-dev-triswitch[data-state='mixed'] .dsh-atlas-dev-triswitch-thumb {
-  background: var(--dsw-alias-label-primary-foreground);
-}
-/* The mixed thumb carries the indeterminate dash of the native Checkbox. */
-.dsh-atlas-dev-triswitch-thumb::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 6px;
-  height: 2px;
-  margin: -1px 0 0 -3px;
-  border-radius: 1px;
-  background: var(--dsw-alias-brand-primary);
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-.dsh-atlas-dev-triswitch[data-state='mixed'] .dsh-atlas-dev-triswitch-thumb::after {
-  opacity: 1;
-}
-.dsh-atlas-dev-triswitch[data-dragging] {
-  cursor: grabbing;
-}
-.dsh-atlas-dev-triswitch[data-dragging] .dsh-atlas-dev-triswitch-thumb,
-.dsh-atlas-dev-triswitch[data-dragging] .dsh-atlas-dev-triswitch-fill {
-  transition: none;
-}
-.dsh-atlas-dev-triswitch[data-pending] {
-  cursor: progress;
-}
-.dsh-atlas-dev-triswitch:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.dsh-atlas-dev-triswitch:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-
 /* A finished batch that left something undone stays under its row until dismissed. */
 .dsh-atlas-dev-collection-issues {
   display: grid;
@@ -806,14 +701,6 @@ const COLLECTIONS_CSS = `
 @container (max-width: 520px) {
   .dsh-atlas-dev-collection-issues {
     margin-left: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .dsh-atlas-dev-triswitch-fill,
-  .dsh-atlas-dev-triswitch-stop,
-  .dsh-atlas-dev-triswitch-thumb,
-  .dsh-atlas-dev-triswitch-thumb::after {
-    transition: none;
   }
 }
 `
@@ -1179,7 +1066,7 @@ const COLLECTION_EDITOR_CSS = `
 
 export const DETAIL_SECTION_CSS = `${SHARED_DETAIL_AND_PANEL_CSS}${DETAIL_ONLY_CSS}`
 
-export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${MEMBERS_CSS}${PANEL_RESPONSIVE_CSS}${COLLECTIONS_CSS}${COLLECTION_EDITOR_CSS}`
+export const PANEL_CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${MEMBERS_CSS}${PANEL_RESPONSIVE_CSS}${COLLECTIONS_CSS}${knobTriSwitchCss(PACKAGE)}${COLLECTION_EDITOR_CSS}`
 
 export const CSS = `${PANEL_BASE_CSS}${ACTION_CSS}${SHARED_DETAIL_AND_PANEL_CSS}${BADGE_WRAPPER_CSS}${DETAIL_ONLY_CSS}${MEMBERS_CSS}${PANEL_RESPONSIVE_CSS}`
 

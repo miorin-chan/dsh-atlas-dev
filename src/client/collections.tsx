@@ -16,6 +16,7 @@ import {
   Tooltip,
   type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { KnobTriSwitch } from '@miorin/dsh-plugin-knobs-ui'
 import {
   type ReactNode,
   useCallback,
@@ -44,7 +45,7 @@ import {
   type CollectionView,
 } from '../lib/collection-types.js'
 import { HIDDEN_BUNDLES, preserveHiddenMembers } from '../lib/collection-visibility.js'
-import { CollectionSwitch } from './collection-switch.js'
+import { PACKAGE } from '../lib/local-dev-types.js'
 import {
   deleteCollection,
   fetchCollectionOperation,
@@ -460,10 +461,11 @@ function CollectionRow({
         <div className="dsh-atlas-dev-control">
           {pendingTarget !== undefined && <StateDot state="ongoing" size={14} />}
           <Tooltip label={switchHint(collection.state, t)} side="top" portal delayMs={500} focusDelayMs={500}>
-            <CollectionSwitch
-              state={collection.state}
+            <KnobTriSwitch
+              scope={PACKAGE}
+              state={collection.state === 'empty' ? 'off' : collection.state}
               label={t('collectionSwitchLabel', { name: collection.name })}
-              disabled={controlsDisabled}
+              disabled={controlsDisabled || collection.state === 'empty'}
               describedBy={stateId}
               onTarget={onToggle}
               {...(pendingTarget !== undefined ? { pendingTarget } : {})}

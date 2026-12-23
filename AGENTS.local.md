@@ -28,8 +28,8 @@ It must remain independent of other Atlas bundles so it can switch them without 
 - [src/lib/collection-types.ts](src/lib/collection-types.ts), [src/lib/collection-store.ts](src/lib/collection-store.ts)
   and [src/lib/collection-service.ts](src/lib/collection-service.ts) implement collection validation,
   the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
-  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and its editor dialog;
-  [src/client/collection-switch.tsx](src/client/collection-switch.tsx) holds the three-state switch and its gestures.
+  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and its editor dialog.
+  The three-state switch is `KnobTriSwitch` from the build-time dependency `@miorin/dsh-plugin-knobs-ui`.
 - Keep the plugin page to a short `meta.description` plus one image and a guide link in `docs/DETAIL.md` (English)
   and `docs/DETAIL.zh.md` (Chinese); other locales fall back to English.
 

@@ -11,6 +11,14 @@ The published artifacts bundle third-party code from these packages:
 | `@deepseek-ai/dsh-official-bundles` | `0.3.0-rc.4` | MIT | `client.js`, `lib/collection-visibility.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/official-bundles> |
 | `@deepseek-ai/schemastery` | `3.20.1` | MIT | `index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/vendor/schemastery> |
 
+### Included via Workspace Packages
+
+#### `@miorin/dsh-plugin-knobs-ui` (`0.1.3`) in `client.js`
+
+- `src/tri-switch.tsx` adapts the track, thumb, colors, focus ring and disabled dimming
+  of `Switch` (`src/client/Switch.tsx`, `Switch.module.css`) and the indeterminate dash of `Checkbox`
+  from `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.3`, licensed under the MIT License.
+
 ### License Texts
 
 #### `@deepseek-ai/cosmokit`, `@deepseek-ai/schemastery` — MIT
@@ -39,7 +47,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-#### `@deepseek-ai/dsh-official-bundles` — MIT
+#### `@deepseek-ai/dsh-official-bundles`, `@miorin/dsh-plugin-knobs-ui (DeepSeek Harness — MIT)` — MIT
 
 ```text
 MIT License

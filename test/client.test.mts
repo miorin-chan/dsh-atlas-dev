@@ -722,6 +722,7 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
 
     assert.match(panelCss, /\.dsh-atlas-dev-panel\b/)
     assert.match(panelCss, /\.dsh-plugin-switches\b/)
+    assert.match(panelCss, /\[data-knobs-tri-switch="@miorin\/dsh-atlas-dev"\]/)
     assert.match(panelCss, /\.dsh-atlas-dev-sr-only\b/)
     assert.match(panelCss, /\.dsh-atlas-dev-diag\b/)
     assert.match(panelCss, /@media \(prefers-reduced-motion: reduce\)/)
@@ -1577,7 +1578,7 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
 
   try {
     const row = (id: string) => view.root.find(node => node.props['data-atlas-dev-collection'] === id)
-    const switchFor = (id: string) => row(id).find(node => node.type === 'button' && node.props['data-atlas-dev-collection-switch'] !== undefined)
+    const switchFor = (id: string) => row(id).findByProps({ role: 'checkbox' })
     const toggles = () => requests.filter(request => request.action === 'toggle').map(request => [request.id, request.command])
     const issueBlocks = () => view.root.findAll(node => node.type === 'div' && node.props['data-atlas-dev-collection-operation'] !== undefined)
     const element = {
@@ -1590,8 +1591,8 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
       await act(async () => {
         const control = switchFor(id)
         control.props.onPointerDown({ button: 0, pointerId: 1, clientX: 100, currentTarget: element })
-        control.props.onPointerMove({ clientX: 100 + deltaX, currentTarget: element })
-        control.props.onPointerUp({ clientX: 100 + deltaX, timeStamp, currentTarget: element })
+        control.props.onPointerMove({ pointerId: 1, clientX: 100 + deltaX, currentTarget: element })
+        control.props.onPointerUp({ pointerId: 1, clientX: 100 + deltaX, timeStamp, currentTarget: element })
         await new Promise(resolve => setTimeout(resolve, 20))
       })
     }
@@ -1612,6 +1613,7 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.equal(switchFor(MIXED).props.role, 'checkbox')
     assert.equal(switchFor(MIXED).props['aria-checked'], 'mixed')
     assert.equal(switchFor(MIXED).props['data-state'], 'mixed')
+    assert.equal(switchFor(MIXED).props['data-knobs-tri-switch'], '@miorin/dsh-atlas-dev')
     assert.equal(switchFor(OFF).props['aria-checked'], false)
     assert.equal(switchFor(EMPTY).props.disabled, true)
     assert.match(textContent(row(MIXED)), /1\/2/)
@@ -1652,7 +1654,6 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.equal(switchFor(PAIR).props['aria-disabled'], true)
     assert.equal(switchFor(PAIR).props['aria-busy'], true)
     assert.equal(switchFor(PAIR).props['data-state'], 'off')
-    assert.equal(switchFor(PAIR).props['data-pending'], '')
     assert.equal(switchFor(LEFT).props.disabled, true)
     assert.equal(direct().props.disabled, true)
     assert.equal(view.root.findByProps({ 'data-atlas-dev-collection-new': '' }).props.disabled, true)
@@ -1663,7 +1664,7 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.deepEqual(toggles().slice(6), [[PAIR, 'off']])
     assert.equal(direct().props.disabled, false)
     assert.equal(switchFor(PAIR).props['aria-disabled'], undefined)
-    assert.equal(switchFor(PAIR).props['data-pending'], undefined)
+    assert.equal(switchFor(PAIR).props['aria-busy'], undefined)
     assert.equal(switchFor(PAIR).props['data-state'], 'off')
 
     // Space and Enter arrive as a click with no pointer detail; Home and End pick an end.
@@ -1763,19 +1764,20 @@ test('live switches refresh saved members and keep the editor search, selection,
     const type = async (type: string, value: string) => {
       await act(async () => { input(type).props.onChange({ currentTarget: { value } }) })
     }
+    const collectionSwitch = () => view.root.findByProps({ 'data-atlas-dev-collection': id }).findByProps({ role: 'checkbox' })
     const savedRow = () => get('member', 'row:alpha#feature')
     const savedBundle = () => get('member', 'bundle:beta')
     await click(get('expand', id))
     assert.match(textContent(savedRow()), /rowPhaseActive/)
     await click(toggle(savedRow()))
-    assert.equal(get('switch', 'off').props['aria-checked'], false)
+    assert.equal(collectionSwitch().props['aria-checked'], false)
     assert.match(textContent(savedRow()), /partOff/)
     await click(toggle(savedBundle()))
-    assert.equal(get('switch', 'off').props.disabled, true)
+    assert.equal(collectionSwitch().props.disabled, true)
     assert.equal(get('edit', id).props.disabled, true)
     assert.equal(toggle(savedRow()).props.disabled, true)
     await act(async () => { enabling.resolve() })
-    assert.equal(get('switch', 'mixed').props['aria-checked'], 'mixed')
+    assert.equal(collectionSwitch().props['aria-checked'], 'mixed')
     assert.match(textContent(savedBundle()), /collectionMemberOn/)
     assert.equal(textContent(view.root.findByProps({ 'data-test-toast': '' })), 'restartNotice')
 
