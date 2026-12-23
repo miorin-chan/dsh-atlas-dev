@@ -1,81 +1,48 @@
 # AGENTS.local
 
 Project rules for this DSH plugin bundle.
-This file supplements [AGENTS.md](AGENTS.md); read that file first.
-Adjust or extend this file for the project.
-Where the two conflict, this file wins.
+This file supplements [AGENTS.md](AGENTS.md) and takes precedence where the two conflict.
+Inside `default-workspace`, shared plugin development, UI, Atlas, and release rules live
+in the workspace root's `AGENTS.local.md` and `.agents/skills/`; keep only rules specific to this bundle here.
 
 ## Scope
 
-This bundle provides local-development source switching between npm releases and local workspace checkouts
-for DSH plugin bundles, plus profile-scoped named plugin collections with three-state batch enablement.
-It must remain independent of other Atlas bundles so it can switch them without circular self-replacement.
+This bundle switches plugin bundles between npm releases and local checkouts,
+and manages profile-scoped plugin collections.
+Keep it independent of other Atlas bundles, so that it can switch them without replacing itself.
 
-## Project documentation
+## Documentation and locales
 
-- `README.md` is for users: installation, usage, and limits.
-  Provide `README.zh.md` as its Chinese version.
-- [DESIGN.md](DESIGN.md) is the product design entry point.
-  Read it before changing product behavior.
-  It explains the user problem, intended experience, scope, and observable success criteria.
-- Keep implementation contracts, proposals, and verification records separate from the product design
-  in [docs/README.md](docs/README.md) (verification records say what was actually tested).
-- `CHANGELOG.md` records changes by version.
-  Keep progress, schedules, and debugging notes in task records.
-  Before closing a task, update the product design with approved decisions and link back to it.
-- [src/lib/local-dev-service.ts](src/lib/local-dev-service.ts) implements stateless local/npm switching
-  for whole bundles.
-- [src/lib/collection-types.ts](src/lib/collection-types.ts), [src/lib/collection-store.ts](src/lib/collection-store.ts)
-  and [src/lib/collection-service.ts](src/lib/collection-service.ts) implement collection validation,
-  the profile-scoped `storageDomain` records, and sequential batch enablement through `pluginManager`.
-  [src/client/collections.tsx](src/client/collections.tsx) renders the collection panel and its editor dialog.
-  The three-state switch is `KnobTriSwitch` from the build-time dependency `@miorin/dsh-plugin-knobs-ui`.
+- Keep `README.md` (English) and `README.zh.md` (Chinese) for users; read [DESIGN.md](DESIGN.md)
+  before changing product behavior, and index implementation notes and verification records
+  in [docs/README.md](docs/README.md).
+- Maintain all eight locales (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`) together
+  across `locale/*.json` and runtime labels.
 - Keep the plugin page to a short `meta.description` plus one image and a guide link in `docs/DETAIL.md` (English)
   and `docs/DETAIL.zh.md` (Chinese); other locales fall back to English.
+- Screenshots are defined in `scripts/shots.mts`; refresh them with `npx @miorin/dsh-plugin-shots --write`.
 
-## Language
+## Structure and boundaries
 
-- For the main README, prefer English and provide a Chinese version.
-- Prefer Chinese for designs and documentation.
-- Keep user-facing text translatable through the project's localization mechanism,
-  and maintain all eight locales (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`) together.
-- Use English for code identifiers and keep established technical terms in English when helpful
-  for precision or searchability.
-
-## Structure
-
-- Use TypeScript for plugin source with the workspace TypeScript base (`scripts/build.mts`, `scripts/sync-types.mts`).
-- Put Host, Client, and private Host module sources under `src/host/`, `src/client/`, and `src/lib/`.
-- Keep Plugin Manager metadata in `locale/*.json` and runtime translations in `LABELS` in `src/client/labels.ts`.
-- Node.js 22.18 or newer runs `.test.mts` files directly against the compiled `lib/` and `client.js` artifacts.
-- `docs/scripts/reflow` is the standalone documentation formatter and requires Python 3.11 or newer.
-
-## Reusing native DSH UI
-
-- Prefer `@deepseek-ai/dsh-client-ui-primitives` components (`Button`, `Input`, `Tag`,
-  `Tooltip`, `StateDot`) and theme CSS variables (`--dsw-*`) from `plugins.bundle.config` settings guidelines.
-- Render settings panels only for `view === 'page'` (`view === 'summary'` returns `null`),
-  without an outer card wrapper.
-
-## Implementation
-
-- Keep DSH source and installed files intact; use supported plugin manager APIs (`pluginManager.listBundles`,
-  `listPlugins`, `setPluginEnabled`, `setBundleEnabled`, `inspect`, `installBundle`,
-  `removeBundle`) and owner-admitted `connection.fetch` HTTP routes.
+- Keep this bundle independently installable and toggleable,
+  using supported DSH plugin APIs only (do not modify DSH or patch its internals).
+  Keep the factory side-effect-free and release resources in `apply` via `ctx.effect` or `ctx.on`.
+- Source lives under `src/` (`host/`, `client/`, `lib/`); `index.js`, `client.js`,
+  `lib/`, and compiled `scripts/*.mjs` are build outputs ignored by Git.
+- Use the supported `pluginManager` APIs and owner-admitted `connection.fetch` HTTP routes.
+- Link a local bundle straight to its checkout, and never write into the user’s source checkout.
 - Keep collection data in the profile-scoped `storageDomain` domain `atlas_dev_collections`;
-  never write it into source trees, plugin `Config`, `cordis.patch.yml` or browser storage.
-- Serialize collection mutations and source transitions through the shared `OperationGate`;
-  batch collection operations are made of independent native calls, so report partial results
+  never write it into source trees, plugin `Config`, `cordis.patch.yml`, or browser storage.
+- Serialize collection mutations and source transitions through the shared `OperationGate`.
+  Batch operations consist of independent native calls, so report partial results
   and never claim transactional rollback.
-- Link a local bundle straight to its checkout, and never write into the user's source checkout.
-- Always pass `PREK_HOME="${TMPDIR:?}/prek-dsh"` when committing inside the sandbox.
+- Render settings panels only for `view === 'page'`, without an outer card wrapper; `view === 'summary'` returns `null`.
 
-## Verification
+## Build, check, and format
 
-- Follow the commands in [docs/README.md](docs/README.md#本地安装与开发检查).
-- From the workspace root, run `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`.
-- Verify unit tests (`test/local-dev-service.test.mts`, `test/bundle-search.test.mts`,
-  `test/collection-service.test.mts`, `test/collection-host.test.mts`) and client tests (`test/client.test.mts`).
-- Feature screenshots are defined in `scripts/shots.mts` and captured
-  with [`@miorin/dsh-plugin-shots`](https://github.com/miorin-chan/dsh-plugin-shots) (`npx @miorin/dsh-plugin-shots`,
-  or `--write` to update `docs/assets/screenshots/` in place).
+- Run `pnpm install --frozen-lockfile` on checkout.
+  Run `npm test`, `npm run check`, and `npm pack --dry-run --json` to verify.
+- Module contracts and the development commands are in [docs/README.md](docs/README.md#本地安装与开发检查).
+- Format edited Markdown with `docs/scripts/reflow md <path>`, and run `prek install` once
+  after cloning, because Git does not copy hooks (in the DSH sandbox,
+  commit with `PREK_HOME="${TMPDIR:?}/prek-dsh" git commit -m "..."`).
