@@ -36,6 +36,7 @@ const SHARED_DETAIL_AND_PANEL_CSS = `
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   line-height: 18px;
   font-weight: 500;
@@ -1197,6 +1198,7 @@ export const OVERLAY_PILL_CSS = `
   padding: 3px 4px 3px 6px;
   border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 55%, var(--dsw-alias-border-l2));
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-bg-layer-floating, var(--dsw-alias-bg-primary));
   box-shadow: 0 4px 16px color-mix(in srgb, #000 14%, transparent);
   pointer-events: auto;
@@ -1210,6 +1212,7 @@ export const OVERLAY_PILL_CSS = `
   padding: 0 6px;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
@@ -1234,6 +1237,7 @@ export const OVERLAY_PILL_CSS = `
   padding: 0;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
