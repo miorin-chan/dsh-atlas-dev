@@ -16,7 +16,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { BUNDLE_FILTERS, type BundleFilter } from '../lib/bundle-search.js'
 import {
   canUninstall,
   ENTRY_ID,
@@ -29,9 +30,9 @@ import {
   type LocalDevRequest,
 } from '../lib/local-dev-types.js'
 import { describeMatch, type Match } from '../lib/search-match.js'
-import { BundleSearch, useBundleSearch } from './bundle-search.js'
+import { BundleSearchField, useBundleSearch } from './bundle-search.js'
 import { UninstallButton, useBundleUninstall } from './bundle-uninstall.js'
-import { PluginsCollections } from './collections.js'
+import { CollectionPage, CollectionsNav, useCollections } from './collections.js'
 import { createDetailStore } from './detail-store.js'
 import { HELD_FOCUS_CSS } from './held-focus.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
@@ -71,7 +72,19 @@ type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get
 }
 type ConfigProps = Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess' | 'view'>
 type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage'>>
-type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps
+type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps & {
+  /** Present on the tab, which owns the whole page. The package details bring a heading of their own. */
+  readonly visit?: Visit
+}
+/** What the pane beside the rail shows. */
+type Place =
+  | { readonly kind: 'bundles'; readonly filter: BundleFilter }
+  | { readonly kind: 'collection'; readonly id: string }
+  | { readonly kind: 'workspace' }
+/** Opening native details unmounts the tab. Keep its place for the way back. */
+interface Visit { place: Place; query: string }
+const FILTER_LABELS = { all: 'all', enabled: 'enabled', disabled: 'disabled', local: 'localSourceTag', npm: 'sourceNpm' } as const satisfies Record<BundleFilter, DevLabelKey>
+const HOME: Place = { kind: 'bundles', filter: 'all' }
 type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
 
@@ -279,7 +292,7 @@ export function apply(ctx: ClientContext): void {
     )
   }
 
-  function DevPanelContent({ useRemoteAccess, openPackage }: PanelProps) {
+  function DevPanelContent({ useRemoteAccess, openPackage, visit }: PanelProps) {
     const canSwitch = useCanSwitch(useRemoteAccess)
     const canRemove = useRemoteAccess('pluginManager/removeBundle')
     const canListPlugins = useRemoteAccess('pluginManager/listPlugins')
@@ -299,9 +312,11 @@ export function apply(ctx: ClientContext): void {
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<{ readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [busyTarget, setBusyTarget] = useState<string>()
-    const [collectionsBusy, setCollectionsBusy] = useState(false)
     const [switchError, setSwitchError] = useState<{ readonly packageName: string; readonly code: LocalDevErrorCode; readonly detail?: string }>()
     const [tick, setTick] = useState(0)
+    const [chosen, setPlace] = useState<Place>(visit?.place ?? HOME)
+    const [query, setQuery] = useState(visit?.query ?? '')
+    const pane = useRef<HTMLDivElement>(null)
     const pathId = useId()
     const listId = useId()
 
@@ -339,6 +354,17 @@ export function apply(ctx: ClientContext): void {
     const pathValid = workspaceDir.trim() === '' || normalizeWorkspaceDir(workspaceDir) !== undefined
     const pathDirty = settings.status === 'ready' && workspaceDir.trim() !== (settings.value?.localWorkspaceDir ?? '')
     const canEdit = settings.status === 'ready' && settings.writable
+    const collections = useCollections({
+      t,
+      resolveText,
+      bundleMeta,
+      refreshToken: tick,
+      onChanged: emitUpdate,
+      onCreated: id => go({ kind: 'collection', id }),
+    })
+    const collection = chosen.kind === 'collection' ? collections.collections.find(({ id }) => id === chosen.id) : undefined
+    // A deleted collection leaves its page. Before the first answer it may still exist.
+    const place = chosen.kind === 'collection' && !collection && !collections.loading ? HOME : chosen
     const removal = useBundleUninstall({ t, managerText, refresh: emitUpdate })
     const sourceBusy = loading || saving || busyTarget !== undefined || removal.pending !== undefined
     const switches = usePluginSwitches({
@@ -349,10 +375,10 @@ export function apply(ctx: ClientContext): void {
       plugins: canListPlugins ? plugins : [],
       canSetBundles,
       canSetPlugins,
-      busy: sourceBusy || collectionsBusy,
+      busy: sourceBusy || collections.busy,
       refresh: emitUpdate,
     })
-    const busy = sourceBusy || collectionsBusy || switches.busy
+    const busy = sourceBusy || collections.busy || switches.busy
 
     async function saveWorkspaceDir() {
       const trimmed = workspaceDir.trim()
@@ -399,13 +425,36 @@ export function apply(ctx: ClientContext): void {
       const info = bundleMeta.get(packageName)
       return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
-    const search = useBundleSearch(overview?.bundles, bundleMeta)
-    const { result, visible } = search
+    const filter = place.kind === 'bundles' ? place.filter : 'all'
+    const { result, visible, count } = useBundleSearch(overview?.bundles, bundleMeta, query, filter)
     const reasonLabel = useReasonLabel(localeSnapshot().active, t)
-    const showWorkspaceHelp = !pathValid
-      || Boolean(overview?.workspaceDirIssue)
-      || workspaceDir.trim() === ''
-      || pathDirty
+    const savedDir = settings.value?.localWorkspaceDir?.trim() ?? ''
+    const dirIssue = overview?.workspaceDirIssue
+    const Heading = visit ? 'h2' : 'h4'
+
+    // The search box always describes the list beside it. Typing leads to the list, and leaving the list ends the search.
+    function search(next: string) {
+      setQuery(next)
+      if (place.kind !== 'bundles') setPlace(HOME)
+    }
+    function go(next: Place) {
+      if (next.kind !== 'bundles') setQuery('')
+      setPlace(next)
+    }
+
+    const placeKey = place.kind === 'bundles' ? place.filter : place.kind === 'collection' ? place.id : place.kind
+    const lastPlace = useRef(placeKey)
+    useLayoutEffect(() => {
+      if (visit) Object.assign(visit, { place, query })
+    }, [placeKey, query])
+    // A new page starts at its top, also when the last one was scrolled.
+    useLayoutEffect(() => {
+      if (lastPlace.current === placeKey) return
+      lastPlace.current = placeKey
+      const element = pane.current
+      if (!element?.scrollIntoView) return
+      if (element.getBoundingClientRect().top < parseFloat(getComputedStyle(element).scrollMarginTop)) element.scrollIntoView({ block: 'start' })
+    }, [placeKey])
 
     const countBundleFaults = (status: BundleLocalDevStatus): number =>
       diagnostics.forTarget({ packageName: status.packageName }).length
@@ -419,10 +468,52 @@ export function apply(ctx: ClientContext): void {
       </div>
     )
 
-    return (
+    const workspacePage = () => (
+      <section className="dsh-atlas-dev-workspace" aria-busy={saving}>
+        <header className="dsh-atlas-dev-head">
+          <Heading className="dsh-atlas-dev-title"><label htmlFor={pathId}>{t('localWorkspaceDir')}</label></Heading>
+        </header>
+        <div className="dsh-atlas-dev-path-row">
+          <Input
+            type="text"
+            id={pathId}
+            className="dsh-atlas-dev-path-input"
+            value={workspaceDir}
+            placeholder="/path/to/plugins"
+            spellCheck={false}
+            autoComplete="off"
+            aria-describedby={`${pathId}-help`}
+            aria-invalid={!pathValid}
+            disabled={!canEdit || busy}
+            onChange={event => {
+              setDraft(event.currentTarget.value)
+              setSaveFailed(false)
+              setJustSaved(false)
+            }}
+            onKeyDown={event => { if (event.key === 'Enter') void saveWorkspaceDir() }}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            className="dsh-atlas-dev-save"
+            disabled={!canEdit || busy || !pathValid || !pathDirty}
+            onClick={() => { void saveWorkspaceDir() }}
+          >
+            {t('saveWorkspaceDir')}
+          </Button>
+          {saving && <StateDot state="ongoing" size={14} />}
+        </div>
+        <p id={`${pathId}-help`} className="dsh-atlas-dev-status" data-error={!pathValid || dirIssue ? '' : undefined}>
+          {!pathValid ? t('invalidWorkspaceDir') : dirIssue ?? t('localWorkspaceDirHelp')}
+        </p>
+        {settings.status !== 'loading' && !canEdit && <p className="dsh-atlas-dev-status">{t('writeDenied')}</p>}
+        {justSaved && !pathDirty && <p className="dsh-atlas-dev-status" role="status">{t('localDevSaved')}</p>}
+        {saveFailed && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t('localDevApplyFailed')}</p>}
+      </section>
+    )
+
+    const bundlesPage = () => (
       <>
-        {switches.notice}
-        {removal.notice}
         {diagSnap.records.length > 0 && (
           <RuntimeDiagnosticsList
             records={diagSnap.records}
@@ -431,53 +522,12 @@ export function apply(ctx: ClientContext): void {
             onClear={() => diagnostics.acknowledgeAll()}
           />
         )}
-        <section className="dsh-atlas-dev-workspace" aria-busy={saving}>
-          <label className="dsh-atlas-dev-field-label" htmlFor={pathId}>{t('localWorkspaceDir')}</label>
-          <div className="dsh-atlas-dev-path-row">
-            <Input
-              type="text"
-              id={pathId}
-              className="dsh-atlas-dev-path-input"
-              value={workspaceDir}
-              placeholder="/path/to/plugins"
-              spellCheck={false}
-              autoComplete="off"
-              aria-describedby={`${pathId}-help`}
-              aria-invalid={!pathValid}
-              disabled={!canEdit || busy}
-              onChange={event => {
-                setDraft(event.currentTarget.value)
-                setSaveFailed(false)
-                setJustSaved(false)
-              }}
-              onKeyDown={event => { if (event.key === 'Enter') void saveWorkspaceDir() }}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              className="dsh-atlas-dev-save"
-              disabled={!canEdit || busy || !pathValid || !pathDirty}
-              onClick={() => { void saveWorkspaceDir() }}
-            >
-              {t('saveWorkspaceDir')}
-            </Button>
-            {saving && <StateDot state="ongoing" size={14} />}
+        {settings.status === 'ready' && overview !== undefined && (dirIssue || (!savedDir && count('npm') > 0)) && (
+          <div className="dsh-atlas-dev-hint" data-atlas-dev-workspace-hint="">
+            <span>{dirIssue ?? t('workspaceUnset')}</span>
+            <Button variant="outline" size="sm" onClick={() => go({ kind: 'workspace' })}>{t('workspaceSetup')}</Button>
           </div>
-          <p
-            id={`${pathId}-help`}
-            className={showWorkspaceHelp ? 'dsh-atlas-dev-status' : 'dsh-atlas-dev-sr-only'}
-            data-error={!pathValid || overview?.workspaceDirIssue ? '' : undefined}
-          >
-            {!pathValid
-              ? t('invalidWorkspaceDir')
-              : overview?.workspaceDirIssue ?? t('localWorkspaceDirHelp')}
-          </p>
-          {settings.status !== 'loading' && !canEdit && <p className="dsh-atlas-dev-status">{t('writeDenied')}</p>}
-          {justSaved && !pathDirty && <p className="dsh-atlas-dev-status" role="status">{t('localDevSaved')}</p>}
-          {saveFailed && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t('localDevApplyFailed')}</p>}
-        </section>
-
-        {!!overview?.bundles.length && <BundleSearch search={search} t={t} />}
+        )}
         {inventoryRetry}
         {result && busyTarget && !result.has(busyTarget) && (
           <p className="dsh-atlas-dev-status" role="status">{resolveTitle(busyTarget)} · {t('localDevWorking')}</p>
@@ -490,7 +540,10 @@ export function apply(ctx: ClientContext): void {
         )}
 
         <div className="dsh-atlas-dev-heading-row">
-          <h4 className="dsh-atlas-dev-heading" id={listId}>{t('installedBundles')}</h4>
+          <h4 className="dsh-atlas-dev-heading" id={listId}>{t(filter === 'all' ? 'installedBundles' : FILTER_LABELS[filter])}</h4>
+          <span className="dsh-atlas-dev-matches" role="status" aria-atomic="true">
+            {!query.trim() ? '' : result?.size ? t('bundleMatches', { bundles: result.size }) : t(filter === 'all' ? 'noResults' : 'noFilteredResults')}
+          </span>
         </div>
 
         {loading && overview === undefined ? (
@@ -504,6 +557,8 @@ export function apply(ctx: ClientContext): void {
           </div>
         ) : !overview?.bundles.length ? (
           <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
+        ) : !visible.length && !query.trim() ? (
+          <p className="dsh-atlas-dev-status">{t('emptyFilter')}</p>
         ) : (
           <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
             {visible.map((status, index) => (
@@ -511,7 +566,7 @@ export function apply(ctx: ClientContext): void {
                 key={status.packageName}
                 status={status}
                 bundleInfo={bundleMeta.get(status.packageName)}
-                hit={result?.get(status.packageName)}
+                hit={query.trim() ? result?.get(status.packageName) : undefined}
                 reasonLabel={reasonLabel}
                 switches={switches}
                 title={resolveTitle(status.packageName)}
@@ -534,37 +589,95 @@ export function apply(ctx: ClientContext): void {
             ))}
           </ul>
         )}
-        <PluginsCollections
-          t={t}
-          resolveText={resolveText}
-          bundleMeta={bundleMeta}
-          switches={switches}
-          inventoryRetry={inventoryRetry}
-          canOperate={canSetBundles && canSetPlugins}
-          disabled={sourceBusy || switches.busy}
-          refreshToken={tick}
-          onBusyChange={setCollectionsBusy}
-          onChanged={emitUpdate}
-        />
+      </>
+    )
+
+    const collectionsUi = {
+      state: collections,
+      canOperate: canSetBundles && canSetPlugins,
+      disabled: sourceBusy || switches.busy,
+      t,
+    }
+    return (
+      <>
+      {switches.notice}
+      {removal.notice}
+      <div className="dsh-atlas-dev-shell">
+        <nav className="dsh-atlas-dev-rail" aria-label={t('devBundleTitle')}>
+          <BundleSearchField query={query} change={search} t={t} />
+          <div className="dsh-atlas-dev-rail-list">
+            <section className="dsh-atlas-dev-nav-group" aria-labelledby={`${listId}-filters`}>
+              <div className="dsh-atlas-dev-nav-head"><h4 id={`${listId}-filters`}>{t('installedBundles')}</h4></div>
+              <ul className="dsh-atlas-dev-nav-list">
+                {BUNDLE_FILTERS.map(id => (
+                  <li key={id} className="dsh-atlas-dev-nav-row">
+                    <button type="button" className="dsh-atlas-dev-nav-item" data-atlas-dev-filter={id}
+                      aria-current={place.kind === 'bundles' && filter === id ? 'page' : undefined}
+                      onClick={() => go({ kind: 'bundles', filter: id })}>
+                      <span className="dsh-atlas-dev-nav-label">{t(FILTER_LABELS[id])}</span>
+                      {overview !== undefined && <span className="dsh-atlas-dev-nav-count">{count(id)}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <CollectionsNav {...collectionsUi} selected={place.kind === 'collection' ? place.id : undefined}
+              onSelect={id => go({ kind: 'collection', id })} />
+            <section className="dsh-atlas-dev-nav-group">
+              <button type="button" className="dsh-atlas-dev-nav-item" data-atlas-dev-open-workspace=""
+                aria-current={place.kind === 'workspace' ? 'page' : undefined} onClick={() => go({ kind: 'workspace' })}>
+                <span className="dsh-atlas-dev-nav-copy">
+                  <span className="dsh-atlas-dev-nav-label">{t('localWorkspaceDir')}</span>
+                  {savedDir && <bdi className="dsh-atlas-dev-nav-path" dir="ltr" title={savedDir}>{savedDir}</bdi>}
+                </span>
+                {dirIssue && <StateDot state="warning" size={10} />}
+              </button>
+            </section>
+          </div>
+        </nav>
+        <div className="dsh-atlas-dev-pane" ref={pane}>
+          {visit && place.kind === 'bundles' && (
+            <header className="dsh-atlas-dev-head"><h2 className="dsh-atlas-dev-title">{t('devBundleTitle')}</h2></header>
+          )}
+          {place.kind === 'bundles' ? bundlesPage()
+            : place.kind === 'workspace' ? workspacePage()
+            : collection ? (
+              <>
+                {inventoryRetry}
+                <CollectionPage key={collection.id} {...collectionsUi} collection={collection} switches={switches} heading={Heading} />
+              </>
+            )
+            : <p className="dsh-atlas-dev-status" role="status">{t('collectionLoading')}</p>}
+        </div>
+      </div>
+      {collections.editor({ ...collectionsUi, switches, inventoryRetry })}
       </>
     )
   }
 
-  function DevPanel({ useRemoteAccess, openPackage }: PanelProps) {
+  function DevPanel({ useRemoteAccess, openPackage, visit }: PanelProps) {
     useSyncExternalStore(subscribeLocale, localeSnapshot)
     const canList = useRemoteAccess('pluginManager/listBundles')
     return (
-      <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="">
+      <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="" data-page={visit ? '' : undefined}>
         <style>{PANEL_CSS + PLUGIN_SWITCH_CSS + HELD_FOCUS_CSS}</style>
         {canList
-          ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} />
-          : <p className="dsh-atlas-dev-status">{t('readDenied')}</p>}
+          ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} visit={visit} />
+          : <div className="dsh-atlas-dev-pane">
+            {visit && <h2 className="dsh-atlas-dev-title">{t('devBundleTitle')}</h2>}
+            <p className="dsh-atlas-dev-status">{t('readDenied')}</p>
+          </div>}
       </div>
     )
   }
 
+  const visit: Visit = { place: HOME, query: '' }
+  function DevTab({ useRemoteAccess, openPackage }: Pick<PluginTabProps, 'openPackage'> & Pick<ConfigProps, 'useRemoteAccess'>) {
+    return <DevPanel useRemoteAccess={useRemoteAccess} openPackage={openPackage} visit={visit} />
+  }
+
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
-  registerPluginTab(ctx, { id: ENTRY_ID, label: () => t('devTab'), title: () => t('devBundleTitle'), Panel: DevPanel })
+  registerPluginTab(ctx, { id: ENTRY_ID, label: () => t('devTab'), Panel: DevTab })
   ctx.effect(() => {
     const stopDiagnostics = diagnostics.start()
     const syncBundlesCatalog = () => {

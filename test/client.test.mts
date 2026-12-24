@@ -519,13 +519,17 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     })
     const workspaceInput = (root: ReactTestInstance) => root
       .findByProps({ className: 'dsh-atlas-dev-workspace' }).findByType('input')
+    const open = (root: ReactTestInstance, props: Record<string, unknown>) => act(async () => { root.findByProps(props).props.onClick() })
+    await open(tabView!.root, { 'data-atlas-dev-open-workspace': '' })
     assert.equal(workspaceInput(tabView!.root).props.value, '/repos')
     const toolbar = tabView!.root.findByProps({ 'data-atlas-dev-search': '', role: 'search' })
     const shown = () => tabView!.root.findAll(node => typeof node.props['data-atlas-dev-bundle'] === 'string')
       .map(node => node.props['data-atlas-dev-bundle'])
-    await act(async () => { toolbar.findByProps({ 'data-search-filter': 'disabled' }).props.onClick() })
+    await open(tabView!.root, { 'data-atlas-dev-filter': 'disabled' })
     assert.deepEqual(shown(), ['@miorin/dsh-atlas-session'])
-    await act(async () => { toolbar.findByProps({ 'data-search-filter': 'all' }).props.onClick() })
+    await open(tabView!.root, { 'data-atlas-dev-filter': 'local' })
+    assert.deepEqual(shown(), ['@miorin/dsh-atlas-list'])
+    await open(tabView!.root, { 'data-atlas-dev-filter': 'all' })
     await act(async () => { toolbar.findByType('input').props.onChange({ currentTarget: { value: 'Session Draft' } }) })
     assert.deepEqual(shown(), ['@miorin/dsh-atlas-list'], 'a component leads to the bundle that contains it')
     assert.ok(tabView!.root.findByProps({ 'data-atlas-dev-collections': '' }))
@@ -535,6 +539,13 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     tabView!.root.findByProps({ 'data-atlas-dev-open': '@miorin/dsh-atlas-list' }).props.onClick()
     assert.deepEqual(fromDev, ['@miorin/dsh-atlas-list'])
     assert.deepEqual(openedBundles, [])
+
+    // Opening a detail page unmounts the tab. Coming back shows the same filter and search.
+    await open(tabView!.root, { 'data-atlas-dev-filter': 'local' })
+    await act(async () => { tabView!.unmount() })
+    await act(async () => { tabView = mount(Tab, { useRemoteAccess: () => true, openPackage: () => {} }) })
+    assert.equal(tabView!.root.findByProps({ 'data-atlas-dev-filter': 'local' }).props['aria-current'], 'page')
+    assert.equal(tabView!.root.findByProps({ 'data-atlas-dev-search': '', role: 'search' }).findByType('input').props.value, 'Session Draft')
     await act(async () => {
       tabView!.update(createElement(Tab as never, { useRemoteAccess: () => false, openPackage: () => {} }))
     })
@@ -545,6 +556,7 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     const pageText = textContent(pageView!.root)
     assert.equal(pageText.includes('link:/repos'), false)
 
+    await open(pageView!.root, { 'data-atlas-dev-open-workspace': '' })
     const input = () => workspaceInput(pageView!.root)
     assert.equal(input().props.value, '/repos')
     await act(async () => {
@@ -560,6 +572,7 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
       pageView!.root.findByProps({ className: 'dsh-atlas-dev-save' }).props.onClick()
     })
     assert.deepEqual(mutations, [[{ op: 'set', path: ['localWorkspaceDir'], value: '/next-repos' }]])
+    await open(pageView!.root, { 'data-atlas-dev-filter': 'all' })
 
     // Icons render custom SVG URLs when available and fall back to PluginArtworkDefault otherwise.
     const atlasRow = pageView!.root.findByProps({ 'data-atlas-dev-bundle': '@miorin/dsh-atlas-profile' })
@@ -1379,22 +1392,17 @@ test('Dev searches installed bundles and their components locally, apart from th
     const initial = requestCounts()
     const panel = view.root.findByProps({ 'data-atlas-dev-panel': '' })
     const toolbar = panel.findByProps({ 'data-atlas-dev-search': '', role: 'search' })
-    const order = panel.findAll(node => typeof node.type === 'string')
-    const list = panel.findByProps({ 'data-atlas-dev-bundles': '' })
-    const collections = panel.findByProps({ 'data-atlas-dev-collections': '' })
-    assert.ok(order.indexOf(panel.findByProps({ className: 'dsh-atlas-dev-workspace' })) < order.indexOf(toolbar))
-    assert.ok(order.indexOf(toolbar) < order.indexOf(list))
-    assert.ok(order.indexOf(list) < order.indexOf(collections))
-
     const input = () => toolbar.findByType('input')
     const search = (value: string) => act(async () => input().props.onChange({ currentTarget: { value } }))
-    const status = () => textContent(toolbar.findByProps({ role: 'status' }))
+    const status = () => textContent(panel.findByProps({ className: 'dsh-atlas-dev-matches' }))
     const click = (button: ReactTestInstance) => act(async () => button.props.onClick())
-    const filter = (value: string) => toolbar.find(node => node.type === 'button' && node.props['data-search-filter'] === value)
+    const filter = (value: string) => panel.findByProps({ 'data-atlas-dev-filter': value })
+    const counts = () => ['all', 'enabled', 'disabled', 'local', 'npm'].map(value => textContent(filter(value).findByProps({ className: 'dsh-atlas-dev-nav-count' })))
     const shown = (key: string) => panel.findAll(node => node.type === 'li' && node.props[key] !== undefined)
       .map(node => node.props[key])
     assert.equal(input().props.type, 'search')
-    assert.equal(filter('all').props['aria-pressed'], true)
+    assert.equal(filter('all').props['aria-current'], 'page')
+    assert.deepEqual(counts(), ['2', '1', '1', '2', '0'])
     assert.deepEqual(shown('data-atlas-dev-bundle'), [kit.name, solo.name])
     // A component name leads to its bundle, and the row says which component matched.
     await search('Beacon')
@@ -1408,7 +1416,8 @@ test('Dev searches installed bundles and their components locally, apart from th
     await search('Notebook')
     assert.deepEqual(shown('data-atlas-dev-bundle'), [solo.name])
     await click(filter('enabled'))
-    assert.equal(filter('enabled').props['aria-pressed'], true)
+    assert.equal(filter('enabled').props['aria-current'], 'page')
+    assert.deepEqual(counts(), ['2', '1', '1', '2', '0'], 'a search does not change what a filter holds')
     assert.equal(status(), 'noFilteredResults')
     assert.deepEqual(shown('data-atlas-dev-bundle'), [])
     await click(filter('disabled'))
@@ -1417,20 +1426,25 @@ test('Dev searches installed bundles and their components locally, apart from th
     assert.equal(input().props.value, 'Notebook')
     await act(async () => input().props.onKeyDown({ key: 'Escape', nativeEvent: {}, preventDefault() {}, stopPropagation() {} }))
     assert.equal(input().props.value, '')
-    assert.equal(filter('disabled').props['aria-pressed'], true)
+    assert.equal(filter('disabled').props['aria-current'], 'page')
     assert.deepEqual(shown('data-atlas-dev-bundle'), [solo.name])
 
     await search('no-such-plugin')
     await click(filter('all'))
     assert.equal(status(), 'noResults')
     assert.deepEqual(shown('data-atlas-dev-bundle'), [])
-    await click(filter('disabled'))
-    await click(collections.findByProps({ 'data-atlas-dev-collection-edit': saved.id }))
+    // A collection has a page of its own. Leaving the list ends the search, and typing leads back to the list.
+    await click(panel.findByProps({ 'data-atlas-dev-collection-open': saved.id }))
+    assert.equal(input().props.value, '')
+    assert.equal(panel.findAllByProps({ 'data-atlas-dev-bundles': '' }).length, 0)
+    await click(panel.findByProps({ 'data-atlas-dev-collection-edit': saved.id }))
     assert.equal(editorSearch(panel).props.value, '')
     await act(async () => editorSearch(panel).props.onChange({ currentTarget: { value: 'Beacon' } }))
-    assert.ok(collections.findByProps({ 'data-atlas-dev-collection-row': `${kit.name}#${beacon.rowId}` }))
-    assert.equal(input().props.value, 'no-such-plugin')
-    assert.equal(filter('disabled').props['aria-pressed'], true)
+    assert.ok(panel.findByProps({ 'data-atlas-dev-collection-row': `${kit.name}#${beacon.rowId}` }))
+    assert.equal(input().props.value, '')
+    await search('Notebook')
+    assert.equal(panel.findAllByProps({ 'data-atlas-dev-collection-page': saved.id }).length, 0)
+    assert.deepEqual(shown('data-atlas-dev-bundle'), [solo.name])
     assert.deepEqual(requestCounts(), initial)
   } finally {
     close()
@@ -1451,7 +1465,7 @@ test('collection mosaics keep four cells and use native plugin artwork for empty
     const row = (i: number) => view.root.findByProps({ 'data-atlas-dev-collection': `group-${i}` })
     const cells = (i: number) => row(i).findAllByProps({ className: 'dsh-atlas-dev-mosaic-cell' }).map(cell => {
       const image = cell.find(node => node.type === 'img' || node.type === 'svg')
-      assert.equal(image.props.width ?? image.props.size, 13)
+      assert.equal(image.props.width ?? image.props.size, 10)
       return image.props.src ?? image.props['data-artwork']
     })
     for (let count = 0; count <= 5; count++) {
@@ -1459,11 +1473,12 @@ test('collection mosaics keep four cells and use native plugin artwork for empty
     }
     assert.deepEqual(cells(6), ['a', 'default', 'c', 'default'])
     const single = row(1)
-    assert.equal(textContent(single.findByProps({ className: 'dsh-atlas-dev-count' })), '1/1')
     await act(async () => { single.findByType('img').props.onError() })
     assert.deepEqual(cells(1), Array(4).fill('default'))
-    await act(async () => { single.findByProps({ className: 'dsh-atlas-dev-icon dsh-atlas-dev-icon-btn' }).props.onClick() })
-    assert.equal(single.findAllByProps({ 'data-atlas-dev-collection-member': 'bundle:plugin-0' }).length, 1)
+    await act(async () => { single.findByProps({ 'data-atlas-dev-collection-open': 'group-1' }).props.onClick() })
+    const page = view.root.findByProps({ 'data-atlas-dev-collection-page': 'group-1' })
+    assert.equal(textContent(page.findByProps({ className: 'dsh-atlas-dev-count' })), '1/1')
+    assert.equal(page.findAllByProps({ 'data-atlas-dev-collection-member': 'bundle:plugin-0' }).length, 1)
   } finally {
     close()
   }
@@ -1616,7 +1631,6 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.equal(switchFor(MIXED).props['data-knobs-tri-switch'], '@miorin/dsh-atlas-dev')
     assert.equal(switchFor(OFF).props['aria-checked'], false)
     assert.equal(switchFor(EMPTY).props.disabled, true)
-    assert.match(textContent(row(MIXED)), /1\/2/)
     assert.equal(issueBlocks().length, 0)
 
     // Gestures that do not reach a new end change nothing.
@@ -1644,8 +1658,10 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     assert.deepEqual(toggles().slice(3), [[MIXED, 'on'], [PAIR, 'off'], [PAIR, 'on']])
 
     // While a request is in flight its switch keeps focus and shows the target; the rest lock.
-    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': MIXED }).props.onClick() })
-    const direct = () => row(MIXED).findByProps({ 'data-plugin-toggle-bundle': '@scope/a' }).findByProps({ role: 'switch' })
+    const show = (id: string) => act(async () => { row(id).findByProps({ 'data-atlas-dev-collection-open': id }).props.onClick() })
+    await show(MIXED)
+    const page = (id: string) => view.root.findByProps({ 'data-atlas-dev-collection-page': id })
+    const direct = () => page(MIXED).findByProps({ 'data-plugin-toggle-bundle': '@scope/a' }).findByProps({ role: 'switch' })
     assert.equal(direct().props.disabled, false)
     let release!: () => void
     hold = new Promise(resolve => { release = resolve })
@@ -1679,10 +1695,15 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
     runInBackground = true
     await key(OFF, 'ArrowRight')
     assert.match(textContent(row(OFF)), /collectionRunningOn/)
-    assert.ok(row(OFF).findAll(node => node.props['data-state-dot'] === 'ongoing').length > 0)
+    assert.equal(switchFor(OFF).props['aria-busy'], true)
     await settle(400)
     runInBackground = false
     assert.equal(row(OFF).props['data-atlas-dev-collection-state'], 'mixed')
+    // The rail names the problem even while another page is open. The page of the collection has the details.
+    assert.match(textContent(row(OFF)), /collectionOperationIssues/)
+    assert.equal(issueBlocks().length, 0)
+    await show(OFF)
+    assert.match(textContent(page(OFF)), /1\/2/)
     const [issues] = issueBlocks()
     assert.equal(issues?.props['data-atlas-dev-collection-operation'], `operation-${tick}`)
     assert.deepEqual(
@@ -1693,14 +1714,14 @@ test('three-state collection switch follows clicks, drags and keys, stays focusa
 
     // Retry repeats the same command; dismissing hides the report without touching plugins.
     await act(async () => {
-      row(OFF).findByProps({ 'data-atlas-dev-collection-retry': '' }).props.onClick()
+      page(OFF).findByProps({ 'data-atlas-dev-collection-retry': '' }).props.onClick()
       await new Promise(resolve => setTimeout(resolve, 20))
     })
     assert.deepEqual(toggles().at(-1), [OFF, 'on'])
     assert.equal(issueBlocks()[0]?.props['data-atlas-dev-collection-operation'], `operation-${tick}`)
     const before = toggles().length
     await act(async () => {
-      row(OFF).findByProps({ 'data-atlas-dev-collection-dismiss': '' }).props.onClick()
+      page(OFF).findByProps({ 'data-atlas-dev-collection-dismiss': '' }).props.onClick()
     })
     assert.equal(issueBlocks().length, 0)
     assert.equal(toggles().length, before)
@@ -1852,7 +1873,7 @@ test('live switches refresh saved members and keep the editor search, selection,
     const collectionSwitch = () => view.root.findByProps({ 'data-atlas-dev-collection': id }).findByProps({ role: 'checkbox' })
     const savedRow = () => get('member', 'row:alpha#feature')
     const savedBundle = () => get('member', 'bundle:beta')
-    await click(get('expand', id))
+    await click(get('open', id))
     assert.match(textContent(savedRow()), /rowPhaseActive/)
     await click(toggle(savedRow()))
     assert.equal(collectionSwitch().props['aria-checked'], false)
@@ -2077,7 +2098,7 @@ test('per-target access, missing entries and failed plugin reads never expose st
       const useRemoteAccess = (endpoint: string) => endpoint !== `pluginManager/${action}`
       await act(async () => { view.update(createElement(view.root.type as never, { view: 'page', useRemoteAccess })) })
     }
-    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': id }).props.onClick() })
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-open': id }).props.onClick() })
     const member = (key: string) => view.root.findByProps({ 'data-atlas-dev-collection-member': key })
     const entry = () => member('row:parent#one')
     const bundle = () => member('bundle:standalone').findByProps({ role: 'switch' })
@@ -2178,7 +2199,7 @@ test('new and edit pickers keep DSH internals out of results, selected and stale
     assert.equal(dialog().findAllByProps({ role: 'switch' }).length, 0)
     await click(get('cancel'))
 
-    await click(get('expand', id))
+    await click(get('open', id))
     for (const key of [`bundle:${hiddenBundle.packageName}`, `row:${desktop}#${row.rowId}`]) {
       const member = get('member', key)
       assert.match(textContent(member), /collectionMemberReadOnly/)
@@ -2222,6 +2243,7 @@ test('retained hidden members count toward the limit and the editor explains how
     }],
   }))
   try {
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-open': id }).props.onClick() })
     await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-edit': id }).props.onClick() })
     const save = () => view.root.findByProps({ 'data-atlas-dev-collection-save': '' })
     const pick = async () => {
@@ -2417,6 +2439,7 @@ test('edits a collection with whole-row choices, search, prerequisites and a con
     ])
     assert.equal(dialog('collectionNew').length, 0)
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 1)
+    assert.ok(view.root.findByProps({ 'data-atlas-dev-collection-page': savedId }), 'a new collection opens on its page')
 
     // Editing reopens the saved choice; a row member opens its package.
     await pressed({ 'data-atlas-dev-collection-edit': savedId })
@@ -2442,6 +2465,8 @@ test('edits a collection with whole-row choices, search, prerequisites and a con
     assert.equal(deleteRequest.expectedRevision, 1)
     assert.equal(dialog('collectionEditTitle').length, 0)
     assert.equal(view.root.findAll(node => node.props['data-atlas-dev-collection'] === savedId).length, 0)
+    assert.equal(view.root.findAllByProps({ 'data-atlas-dev-collection-page': savedId }).length, 0)
+    assert.equal(view.root.findByProps({ 'data-atlas-dev-filter': 'all' }).props['aria-current'], 'page')
     assert.equal(requests.filter(request => request.action === 'toggle').length, 0)
   } finally {
     close()
@@ -2720,7 +2745,7 @@ test('editing a saved collection uses the same IDs and allows removing an unavai
     }],
   }))
   try {
-    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-expand': id }).props.onClick() })
+    await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-open': id }).props.onClick() })
     const outline = view.root.findByProps({ 'data-atlas-dev-collection-members': id })
     assert.match(textContent(outline), /gone@scope\/old/)
     await act(async () => { view.root.findByProps({ 'data-atlas-dev-collection-edit': id }).props.onClick() })

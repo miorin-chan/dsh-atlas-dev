@@ -223,31 +223,11 @@ function packageNameOf(specifier: string): string {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
 }
 
-export function BundleRowIcon({
-  src,
-  size = 24,
-  onPress,
-}: {
-  readonly src?: string
-  readonly size?: number
-  readonly onPress?: () => void
-}) {
-  const artwork = src
-    ? <img src={src} width={size} height={size} alt="" />
-    : <PluginArtworkDefault size={size} />
-  if (!onPress) {
-    return <span className="dsh-atlas-dev-icon" aria-hidden="true">{artwork}</span>
-  }
+export function BundleRowIcon({ src, size = 24 }: { readonly src?: string; readonly size?: number }) {
   return (
-    <button
-      type="button"
-      className="dsh-atlas-dev-icon dsh-atlas-dev-icon-btn"
-      tabIndex={-1}
-      aria-hidden="true"
-      onClick={onPress}
-    >
-      {artwork}
-    </button>
+    <span className="dsh-atlas-dev-icon" aria-hidden="true">
+      {src ? <img src={src} width={size} height={size} alt="" /> : <PluginArtworkDefault size={size} />}
+    </span>
   )
 }
 

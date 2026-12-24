@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createBundleSearch } from '../lib/bundle-search.js'
+import { BUNDLE_FILTERS, createBundleSearch } from '../lib/bundle-search.js'
 import { describeMatch } from '../lib/search-match.js'
-import { SEARCH_FILTERS } from '../lib/search-state.js'
 
 const kit = '@scope/toolkit'
 const solo = '@miorin/dsh-plugin-search'
@@ -16,7 +15,7 @@ const standalone = {
   name: solo, enabled: false, meta: { title: 'Finder', description: { es: 'Búsqueda rápida' } },
   rows: [{ rowId: 'first', moduleName: `${solo}/a` }, { rowId: 'second', moduleName: `${solo}/b` }],
 }
-const statuses = [{ packageName: kit, enabled: true }, { packageName: solo, enabled: false }]
+const statuses = [{ packageName: kit, enabled: true, mode: 'local' }, { packageName: solo, enabled: false, mode: 'npm' }]
 const search = createBundleSearch(statuses,
   new Map([catalog, standalone, { name: 'other', rows: [] }].map(bundle => [bundle.name, bundle])))
 
@@ -37,11 +36,14 @@ test('searches the overview across translations, feature aliases, identifiers an
   }
 })
 
-test('combines the status with every keyword and prefers the live state over the overview', () => {
-  assert.deepEqual(SEARCH_FILTERS, ['all', 'enabled', 'disabled'])
+test('combines one filter with every keyword and prefers the live state over the overview', () => {
+  assert.deepEqual(BUNDLE_FILTERS, ['all', 'enabled', 'disabled', 'local', 'npm'])
   assert.deepEqual([...search('', 'enabled')!.keys()], [kit])
   assert.deepEqual([...search('', 'disabled')!.keys()], [solo])
+  assert.deepEqual([...search('', 'local')!.keys()], [kit])
+  assert.deepEqual([...search('', 'npm')!.keys()], [solo])
   assert.equal(search('history', 'disabled')!.size, 0)
+  assert.equal(search('history', 'npm')!.size, 0)
   const off = createBundleSearch(statuses, new Map([[kit, { ...catalog, enabled: false }]]))
   assert.equal(off('', 'enabled')!.size, 0)
   assert.deepEqual([...off('history', 'disabled')!.keys()], [kit])

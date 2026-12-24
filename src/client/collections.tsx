@@ -58,19 +58,6 @@ import type { DevLabelKey } from './labels.js'
 import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
 import type { PluginSwitches } from './plugin-switches.js'
 
-interface PluginsCollectionsProps {
-  readonly t: TranslateFn
-  readonly resolveText: ResolveTextFn
-  readonly bundleMeta: ReadonlyMap<string, BundleInfo>
-  readonly switches: PluginSwitches
-  readonly inventoryRetry: ReactNode
-  readonly canOperate: boolean
-  readonly disabled: boolean
-  readonly refreshToken: number
-  readonly onBusyChange: (busy: boolean) => void
-  readonly onChanged: () => void
-}
-
 /** Display text and artwork for a collection member, resolved from the installed bundle list. */
 interface TargetDisplay {
   readonly title: string
@@ -92,7 +79,7 @@ interface PendingToggle {
   readonly operationId?: string
 }
 
-type EditorRequest =
+export type EditorRequest =
   | { readonly mode: 'new' }
   | { readonly mode: 'edit'; readonly collection: CollectionView }
 
@@ -194,14 +181,10 @@ function TargetId({ shown }: { readonly shown: TargetDisplay }) {
 }
 
 /** Keep a 2×2 grid even for a single member. Artwork supplies DSH's default for unfilled cells. */
-function CollectionMosaic({
-  collection,
-  display,
-  onPress,
-}: {
+function CollectionMosaic({ collection, display, cell }: {
   readonly collection: CollectionView
   readonly display: DisplayResolver
-  readonly onPress?: () => void
+  readonly cell: number
 }) {
   const icons: Array<string | undefined> = []
   for (const member of collection.members) {
@@ -210,20 +193,12 @@ function CollectionMosaic({
     icons.push(icon)
     if (icons.length === 4) break
   }
-  const content = (
-    <span className="dsh-atlas-dev-mosaic">
+  return (
+    <span className="dsh-atlas-dev-mosaic" aria-hidden="true">
       {Array.from({ length: 4 }, (_, index) => (
-        <span key={index} className="dsh-atlas-dev-mosaic-cell"><Artwork src={icons[index]} size={13} /></span>
+        <span key={index} className="dsh-atlas-dev-mosaic-cell"><Artwork src={icons[index]} size={cell} /></span>
       ))}
     </span>
-  )
-  if (onPress === undefined) {
-    return <span className="dsh-atlas-dev-icon" aria-hidden="true">{content}</span>
-  }
-  return (
-    <button type="button" className="dsh-atlas-dev-icon dsh-atlas-dev-icon-btn" tabIndex={-1} aria-hidden="true" onClick={onPress}>
-      {content}
-    </button>
   )
 }
 
@@ -361,137 +336,217 @@ function OperationIssues({
   )
 }
 
-function CollectionRow({
-  collection,
-  display,
-  switches,
-  expanded,
-  controlsDisabled,
-  pendingTarget,
-  running,
-  issues,
-  error,
-  t,
-  onToggleExpanded,
-  onToggle,
-  onEdit,
-}: {
-  readonly collection: CollectionView
-  readonly display: DisplayResolver
-  readonly switches: PluginSwitches
-  readonly expanded: boolean
-  readonly controlsDisabled: boolean
+/** What the last command of a collection is doing, or what it left behind. */
+interface CollectionProgress {
   readonly pendingTarget?: CollectionCommand
   readonly running?: CollectionOperation
-  readonly issues?: { readonly operation: CollectionOperation; readonly results: readonly CollectionOperationResult[]; readonly onRetry: () => void; readonly onDismiss: () => void }
-  readonly error?: string
-  readonly t: TranslateFn
-  readonly onToggleExpanded: () => void
-  readonly onToggle: (command: CollectionCommand) => void
-  readonly onEdit: () => void
-}) {
-  const bodyId = useId()
-  const stateId = useId()
-  const switchGroup = useHeldFocus<HTMLDivElement>()
-  const total = collection.onCount + collection.offCount
-  const hiddenCount = collection.members.filter(member => member.reason === 'hidden').length
-  const notes: string[] = []
-  if (running !== undefined) {
-    const done = running.results.filter(result => result.outcome !== 'pending').length
-    notes.push(t(running.command === 'on' ? 'collectionRunningOn' : 'collectionRunningOff', {
-      done,
-      total: running.results.length,
-    }))
-  } else if (collection.state === 'empty') {
-    notes.push(t('collectionStateEmpty'))
-  }
-  if (collection.unavailableCount > 0) notes.push(t('collectionStatusUnavailable', { count: collection.unavailableCount }))
-  if (collection.blockedCount > hiddenCount) notes.push(t('collectionStatusBlocked', { count: collection.blockedCount - hiddenCount }))
-  if (hiddenCount > 0) notes.push(t('collectionHiddenNote', { count: hiddenCount }))
+  readonly issues?: { readonly operation: CollectionOperation; readonly results: readonly CollectionOperationResult[] }
+  readonly error?: DevLabelKey
+}
 
+function runningLabel(running: CollectionOperation, t: TranslateFn): string {
+  return t(running.command === 'on' ? 'collectionRunningOn' : 'collectionRunningOff', {
+    done: running.results.filter(result => result.outcome !== 'pending').length,
+    total: running.results.length,
+  })
+}
+
+function CollectionSwitch({ collection, pendingTarget, disabled, t, onToggle }: {
+  readonly collection: CollectionView
+  readonly pendingTarget?: CollectionCommand
+  readonly disabled: boolean
+  readonly t: TranslateFn
+  readonly onToggle: (command: CollectionCommand) => void
+}) {
+  const stateId = useId()
+  const group = useHeldFocus<HTMLDivElement>()
   return (
-    <li
-      className="dsh-atlas-dev-row dsh-atlas-dev-collection-row"
-      data-atlas-dev-collection={collection.id}
-      data-atlas-dev-collection-state={collection.state}
-    >
-      <div className="dsh-atlas-dev-row-main">
-        <CollectionMosaic collection={collection} display={display} onPress={onToggleExpanded} />
-        <div className="dsh-atlas-dev-copy">
-          <div className="dsh-atlas-dev-label">
-            <button
-              type="button"
-              className="dsh-atlas-dev-expand-toggle"
-              data-atlas-dev-collection-expand={collection.id}
-              aria-expanded={expanded}
-              aria-controls={bodyId}
-              onClick={onToggleExpanded}
-            >
-              <span className="dsh-atlas-dev-collection-name">{collection.name}</span>
-              {total > 0 && (
-                <span
-                  className="dsh-atlas-dev-count"
-                  data-partial={collection.state === 'mixed' ? '' : undefined}
-                  data-full={collection.state === 'on' ? '' : undefined}
-                >
-                  {collection.onCount}/{total}
-                </span>
-              )}
-              <IconChevronRightOutlineRegular size={12} className="dsh-atlas-dev-chevron" aria-hidden />
-            </button>
-            <Tooltip label={t('collectionEditLabel', { name: collection.name })} side="top" portal delayMs={200}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="dsh-atlas-dev-open"
-                data-atlas-dev-collection-edit={collection.id}
-                aria-label={t('collectionEditLabel', { name: collection.name })}
-                icon={<IconEditOutlineRegular size={13} />}
-                disabled={controlsDisabled}
-                onClick={onEdit}
-              />
-            </Tooltip>
-          </div>
-          {notes.length > 0 && (
-            <p className="dsh-atlas-dev-status" role={running !== undefined ? 'status' : undefined}>{notes.join(' · ')}</p>
-          )}
-          {error !== undefined && (
-            <p className="dsh-atlas-dev-status" data-error="" role="alert">{error}</p>
-          )}
-          <span id={stateId} className="dsh-atlas-dev-sr-only">{collectionStateLabel(collection.state, t)}</span>
-        </div>
-        <div className="dsh-atlas-dev-control" ref={switchGroup} tabIndex={-1}>
-          {pendingTarget !== undefined && <StateDot state="ongoing" size={14} />}
-          <Tooltip label={switchHint(collection.state, t)} side="top" portal delayMs={500} focusDelayMs={500}>
-            <KnobTriSwitch
-              scope={PACKAGE}
-              state={collection.state === 'empty' ? 'off' : collection.state}
-              label={t('collectionSwitchLabel', { name: collection.name })}
-              disabled={controlsDisabled || collection.state === 'empty'}
-              describedBy={stateId}
-              onTarget={onToggle}
-              {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+    <div className="dsh-atlas-dev-control" ref={group} tabIndex={-1}>
+      <Tooltip label={switchHint(collection.state, t)} side="top" portal delayMs={500} focusDelayMs={500}>
+        <KnobTriSwitch
+          scope={PACKAGE}
+          state={collection.state === 'empty' ? 'off' : collection.state}
+          label={t('collectionSwitchLabel', { name: collection.name })}
+          disabled={disabled || collection.state === 'empty'}
+          describedBy={stateId}
+          onTarget={onToggle}
+          {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+        />
+      </Tooltip>
+      <span id={stateId} className="dsh-atlas-dev-sr-only">{collectionStateLabel(collection.state, t)}</span>
+    </div>
+  )
+}
+
+interface CollectionsUiProps {
+  readonly state: CollectionsState
+  readonly canOperate: boolean
+  /** Another plugin operation holds the controls. */
+  readonly disabled: boolean
+  readonly t: TranslateFn
+}
+
+/** The saved collections in the rail. Each one opens its own page and can be switched in place. */
+export function CollectionsNav({ state, canOperate, disabled, t, selected, onSelect }: CollectionsUiProps & {
+  readonly selected?: string
+  readonly onSelect: (id: string) => void
+}) {
+  const headingId = useId()
+  const { snapshot, collections, loading, loadError } = state
+  const locked = disabled || state.busy || !canOperate
+  return (
+    <section className="dsh-atlas-dev-nav-group" aria-labelledby={headingId} data-atlas-dev-collections="">
+      <div className="dsh-atlas-dev-nav-head">
+        <h4 id={headingId}>{t('collectionsTitle')}</h4>
+        {snapshot?.available === true && canOperate && (
+          <Tooltip label={t('collectionNew')} side="top" portal delayMs={200}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="dsh-atlas-dev-nav-add"
+              data-atlas-dev-collection-new=""
+              aria-label={t('collectionNew')}
+              icon={<IconPlusOutlineRegular size={14} />}
+              disabled={locked}
+              onClick={() => { state.edit({ mode: 'new' }) }}
             />
           </Tooltip>
-        </div>
+        )}
       </div>
+      {snapshot === undefined && loading && (
+        <p className="dsh-atlas-dev-nav-note" role="status">{t('collectionLoading')}</p>
+      )}
+      {snapshot === undefined && !loading && loadError !== undefined && (
+        <div role="alert" className="dsh-atlas-dev-nav-note">
+          <p className="dsh-atlas-dev-status" data-error="">
+            {t(loadError === 'storage-unavailable' ? 'collectionStorageUnavailable' : 'collectionLoadFailed')}
+          </p>
+          <Button variant="outline" size="sm" className="dsh-atlas-dev-retry" onClick={state.reload}>{t('retry')}</Button>
+        </div>
+      )}
+      {snapshot?.available === false && <p className="dsh-atlas-dev-nav-note">{t('collectionStorageUnavailable')}</p>}
+      {snapshot?.available === true && !canOperate && <p className="dsh-atlas-dev-nav-note">{t('collectionReadDenied')}</p>}
+      {snapshot?.available === true && collections.length === 0 && <p className="dsh-atlas-dev-nav-note">{t('collectionsEmpty')}</p>}
+      {snapshot?.available === true && collections.length > 0 && (
+        <ul className="dsh-atlas-dev-nav-list" aria-labelledby={headingId}>
+          {collections.map((collection) => {
+            const { pendingTarget, running, issues, error } = state.progress(collection.id)
+            const note = running !== undefined ? runningLabel(running, t)
+              : issues !== undefined ? t('collectionOperationIssues', { count: issues.results.length, total: issues.operation.results.length })
+              : error !== undefined ? t(error) : undefined
+            return (
+              <li
+                key={collection.id}
+                className="dsh-atlas-dev-nav-row"
+                data-atlas-dev-collection={collection.id}
+                data-atlas-dev-collection-state={collection.state}
+              >
+                <button
+                  type="button"
+                  className="dsh-atlas-dev-nav-item"
+                  data-atlas-dev-collection-open={collection.id}
+                  aria-current={selected === collection.id ? 'page' : undefined}
+                  title={collection.name}
+                  onClick={() => { onSelect(collection.id) }}
+                >
+                  <CollectionMosaic collection={collection} display={state.display} cell={10} />
+                  <span className="dsh-atlas-dev-nav-copy">
+                    <span className="dsh-atlas-dev-nav-label">{collection.name}</span>
+                    {note !== undefined && (
+                      <span className="dsh-atlas-dev-nav-progress" role="status" data-problem={running === undefined ? '' : undefined}>{note}</span>
+                    )}
+                  </span>
+                </button>
+                <CollectionSwitch
+                  collection={collection}
+                  disabled={locked}
+                  t={t}
+                  onToggle={(command) => { if (!locked) state.toggle(collection, command) }}
+                  {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** One collection with its members, its switch and whatever the last batch left undone. */
+export function CollectionPage({ state, collection, switches, heading: Heading, canOperate, disabled, t }: CollectionsUiProps & {
+  readonly heading: 'h2' | 'h4'
+  readonly collection: CollectionView
+  readonly switches: PluginSwitches
+}) {
+  const locked = disabled || state.busy || !canOperate
+  const { pendingTarget, running, issues, error } = state.progress(collection.id)
+  const total = collection.onCount + collection.offCount
+  const hiddenCount = collection.members.filter(member => member.reason === 'hidden').length
+  const notes: string[] = [
+    ...(running !== undefined ? [runningLabel(running, t)] : [collectionStateLabel(collection.state, t)]),
+    ...(collection.unavailableCount > 0 ? [t('collectionStatusUnavailable', { count: collection.unavailableCount })] : []),
+    ...(collection.blockedCount > hiddenCount ? [t('collectionStatusBlocked', { count: collection.blockedCount - hiddenCount })] : []),
+    ...(hiddenCount > 0 ? [t('collectionHiddenNote', { count: hiddenCount })] : []),
+  ]
+  const toggle = (command: CollectionCommand) => { if (!locked) state.toggle(collection, command) }
+  return (
+    <section data-atlas-dev-collection-page={collection.id}>
+      <header className="dsh-atlas-dev-head">
+        <span className="dsh-atlas-dev-head-art"><CollectionMosaic collection={collection} display={state.display} cell={17} /></span>
+        <div className="dsh-atlas-dev-copy">
+          <Heading className="dsh-atlas-dev-title">
+            {collection.name}
+            {total > 0 && (
+              <span
+                className="dsh-atlas-dev-count"
+                data-partial={collection.state === 'mixed' ? '' : undefined}
+                data-full={collection.state === 'on' ? '' : undefined}
+              >
+                {collection.onCount}/{total}
+              </span>
+            )}
+          </Heading>
+          <p className="dsh-atlas-dev-status" role={running !== undefined ? 'status' : undefined}>{notes.join(' · ')}</p>
+          {error !== undefined && <p className="dsh-atlas-dev-status" data-error="" role="alert">{t(error)}</p>}
+        </div>
+        <div className="dsh-atlas-dev-head-actions">
+          {pendingTarget !== undefined && <StateDot state="ongoing" size={14} />}
+          <Button
+            variant="outline"
+            size="sm"
+            data-atlas-dev-collection-edit={collection.id}
+            aria-label={t('collectionEditLabel', { name: collection.name })}
+            icon={<IconEditOutlineRegular size={13} />}
+            disabled={locked}
+            onClick={() => { state.edit({ mode: 'edit', collection }) }}
+          >
+            {t('collectionEditTitle')}
+          </Button>
+          <CollectionSwitch
+            collection={collection}
+            disabled={locked}
+            t={t}
+            onToggle={toggle}
+            {...(pendingTarget !== undefined ? { pendingTarget } : {})}
+          />
+        </div>
+      </header>
       {issues !== undefined && (
         <OperationIssues
           operation={issues.operation}
           issues={issues.results}
-          display={display}
-          canRetry={!controlsDisabled}
+          display={state.display}
+          canRetry={!locked}
           t={t}
-          onRetry={issues.onRetry}
-          onDismiss={issues.onDismiss}
+          onRetry={() => { toggle(issues.operation.command) }}
+          onDismiss={() => { state.dismiss(issues.operation.id) }}
         />
       )}
-      {expanded && (
-        <div id={bodyId} className="dsh-atlas-dev-members-body" data-atlas-dev-collection-members={collection.id}>
-          <CollectionMembers collection={collection} display={display} switches={switches} t={t} />
-        </div>
-      )}
-    </li>
+      <div data-atlas-dev-collection-members={collection.id}>
+        <CollectionMembers collection={collection} display={state.display} switches={switches} t={t} />
+      </div>
+    </section>
   )
 }
 
@@ -1077,19 +1132,36 @@ function CollectionEditor({
   )
 }
 
-export function PluginsCollections({
-  t,
-  resolveText,
-  bundleMeta,
-  switches,
-  inventoryRetry,
-  canOperate,
-  disabled,
-  refreshToken,
-  onBusyChange,
-  onChanged,
-}: PluginsCollectionsProps) {
-  const headingId = useId()
+export interface CollectionsState {
+  readonly snapshot?: CollectionsSnapshot
+  readonly collections: readonly CollectionView[]
+  readonly loading: boolean
+  readonly loadError?: CollectionsErrorCode
+  /** A read, a save or a batch is under way. Nothing else may write meanwhile. */
+  readonly busy: boolean
+  readonly display: DisplayResolver
+  readonly progress: (id: string) => CollectionProgress
+  readonly toggle: (collection: CollectionView, command: CollectionCommand) => void
+  readonly dismiss: (operationId: string) => void
+  readonly reload: () => void
+  readonly edit: (request: EditorRequest) => void
+  /** The open editor. It lives above the pages, so it survives a change of page. */
+  readonly editor: (props: {
+    readonly switches: PluginSwitches
+    readonly inventoryRetry: ReactNode
+    readonly canOperate: boolean
+    readonly disabled: boolean
+  }) => ReactNode
+}
+
+export function useCollections({ t, resolveText, bundleMeta, refreshToken, onChanged, onCreated }: {
+  readonly t: TranslateFn
+  readonly resolveText: ResolveTextFn
+  readonly bundleMeta: ReadonlyMap<string, BundleInfo>
+  readonly refreshToken: number
+  readonly onChanged: () => void
+  readonly onCreated: (id: string) => void
+}): CollectionsState {
   const [snapshot, setSnapshot] = useState<CollectionsSnapshot>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<CollectionsErrorCode>()
@@ -1097,7 +1169,6 @@ export function PluginsCollections({
   const [actionError, setActionError] = useState<{ readonly collectionId: string; readonly label: DevLabelKey }>()
   const [editor, setEditor] = useState<EditorRequest>()
   const [saving, setSaving] = useState(false)
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedOperationId, setDismissedOperationId] = useState<string>()
   // Operations this panel watched run; an earlier finished operation from another visit stays quiet.
   const watchedOperations = useRef(new Set<string>())
@@ -1130,10 +1201,6 @@ export function PluginsCollections({
   }, [snapshot?.operation])
   const operationRunning = operation?.state === 'running'
   const busy = loading || saving || requesting !== undefined || operationRunning
-
-  useLayoutEffect(() => {
-    onBusyChange(busy)
-  }, [busy, onBusyChange])
 
   useEffect(() => {
     if (operation?.state === 'running') watchedOperations.current.add(operation.id)
@@ -1210,7 +1277,7 @@ export function PluginsCollections({
   }
 
   async function toggle(collection: CollectionView, command: CollectionCommand): Promise<void> {
-    if (disabled || !canOperate || busy || collection.state === 'empty') return
+    if (busy || collection.state === 'empty') return
     setRequesting({ collectionId: collection.id, command })
     setActionError(undefined)
     const response = await toggleCollection(collection.id, command)
@@ -1225,128 +1292,57 @@ export function PluginsCollections({
     setRequesting({ collectionId: collection.id, command, operationId: response.value.id })
   }
 
-  function toggleExpanded(id: string): void {
-    setExpanded((previous) => {
-      const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const watched = operation !== undefined && watchedOperations.current.has(operation.id) ? operation : undefined
+  const finishedIssues = watched?.state === 'done' && watched.id !== dismissedOperationId ? operationIssues(watched) : []
+
+  function progress(id: string): CollectionProgress {
+    const running = operation?.state === 'running' && operation.collectionId === id ? operation : undefined
+    const pendingTarget = running?.command ?? (requesting?.collectionId === id ? requesting.command : undefined)
+    const unfinished = watched?.collectionId === id && watched.state === 'done' && watched.id !== dismissedOperationId
+      && (finishedIssues.length > 0 || watched.failure !== undefined)
+    return {
+      ...(pendingTarget !== undefined ? { pendingTarget } : {}),
+      ...(running !== undefined ? { running } : {}),
+      ...(unfinished ? { issues: { operation: watched, results: finishedIssues } } : {}),
+      ...(actionError?.collectionId === id ? { error: actionError.label } : {}),
+    }
   }
 
-  const controlsDisabled = disabled || busy || !canOperate
-  const collections = snapshot?.collections ?? []
-  const finishedIssues = operation !== undefined
-    && operation.state === 'done'
-    && operation.id !== dismissedOperationId
-    && watchedOperations.current.has(operation.id)
-    ? operationIssues(operation)
-    : []
-  const showIssues = operation !== undefined
-    && operation.state === 'done'
-    && operation.id !== dismissedOperationId
-    && watchedOperations.current.has(operation.id)
-    && (finishedIssues.length > 0 || operation.failure !== undefined)
-
-  return (
-    <section className="dsh-atlas-dev-collections" aria-labelledby={headingId} data-atlas-dev-collections="">
-      <div className="dsh-atlas-dev-heading-row">
-        <h4 className="dsh-atlas-dev-heading" id={headingId}>{t('collectionsTitle')}</h4>
-        {snapshot?.available === true && canOperate && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="dsh-atlas-dev-collection-new"
-            data-atlas-dev-collection-new=""
-            icon={<IconPlusOutlineRegular size={14} />}
-            disabled={controlsDisabled}
-            onClick={() => { setEditor({ mode: 'new' }) }}
-          >
-            {t('collectionNew')}
-          </Button>
-        )}
-      </div>
-
-      {snapshot === undefined && loading && (
-        <p className="dsh-atlas-dev-status" role="status">{t('collectionLoading')}</p>
-      )}
-      {snapshot === undefined && !loading && loadError !== undefined && (
-        <div role="alert" className="dsh-atlas-dev-collections-note">
-          <p className="dsh-atlas-dev-status" data-error="">
-            {loadError === 'storage-unavailable' ? t('collectionStorageUnavailable') : t('collectionLoadFailed')}
-          </p>
-          <Button variant="outline" size="sm" className="dsh-atlas-dev-retry" onClick={() => { void refreshSnapshot() }}>
-            {t('retry')}
-          </Button>
-        </div>
-      )}
-      {snapshot?.available === false && (
-        <p className="dsh-atlas-dev-status">{t('collectionStorageUnavailable')}</p>
-      )}
-      {snapshot?.available === true && !canOperate && (
-        <p className="dsh-atlas-dev-status">{t('collectionReadDenied')}</p>
-      )}
-      {snapshot?.available === true && collections.length === 0 && (
-        <p className="dsh-atlas-dev-status dsh-atlas-dev-collections-empty">{t('collectionsEmpty')}</p>
-      )}
-
-      {snapshot?.available === true && collections.length > 0 && (
-        <ul className="dsh-atlas-dev-list" aria-labelledby={headingId}>
-          {collections.map((collection) => {
-            const running = operation?.state === 'running' && operation.collectionId === collection.id ? operation : undefined
-            const pendingTarget = running?.command
-              ?? (requesting?.collectionId === collection.id ? requesting.command : undefined)
-            const issues = showIssues && operation?.collectionId === collection.id
-              ? {
-                  operation,
-                  results: finishedIssues,
-                  onRetry: () => { void toggle(collection, operation.command) },
-                  onDismiss: () => { setDismissedOperationId(operation.id) },
-                }
-              : undefined
-            return (
-              <CollectionRow
-                  key={collection.id}
-                  collection={collection}
-                  display={display}
-                  switches={switches}
-                  expanded={expanded.has(collection.id)}
-                  controlsDisabled={controlsDisabled}
-                  t={t}
-                  onToggleExpanded={() => { toggleExpanded(collection.id) }}
-                  onToggle={(command) => { void toggle(collection, command) }}
-                  onEdit={() => { if (!controlsDisabled) setEditor({ mode: 'edit', collection }) }}
-                  {...(pendingTarget !== undefined ? { pendingTarget } : {})}
-                  {...(running !== undefined ? { running } : {})}
-                  {...(issues !== undefined ? { issues } : {})}
-                  {...(actionError?.collectionId === collection.id ? { error: t(actionError.label) } : {})}
-                />
-            )
-          })}
-        </ul>
-      )}
-
-      {editor !== undefined && snapshot !== undefined && (
-        <CollectionEditor
-          key={editor.mode === 'edit' ? editor.collection.id : 'new'}
-          request={editor}
-          catalog={snapshot.catalog}
-          display={display}
-          bundleTitle={bundleTitle}
-          switches={switches}
-          inventoryRetry={inventoryRetry}
-          disabled={disabled || busy}
-          canOperate={canOperate}
-          saving={saving}
-          setSaving={setSaving}
-          t={t}
-          onClose={() => { setEditor(undefined) }}
-          onSaved={(next) => {
-            setSnapshot(next)
-            setEditor(undefined)
-          }}
-        />
-      )}
-    </section>
-  )
+  return {
+    ...(snapshot !== undefined ? { snapshot } : {}),
+    ...(loadError !== undefined ? { loadError } : {}),
+    collections: snapshot?.collections ?? [],
+    loading,
+    busy,
+    display,
+    progress,
+    toggle: (collection, command) => { void toggle(collection, command) },
+    dismiss: setDismissedOperationId,
+    reload: () => { void refreshSnapshot() },
+    edit: setEditor,
+    editor: ({ switches, inventoryRetry, canOperate, disabled }) => editor !== undefined && snapshot !== undefined && (
+      <CollectionEditor
+        key={editor.mode === 'edit' ? editor.collection.id : 'new'}
+        request={editor}
+        catalog={snapshot.catalog}
+        display={display}
+        bundleTitle={bundleTitle}
+        switches={switches}
+        inventoryRetry={inventoryRetry}
+        disabled={disabled || busy}
+        canOperate={canOperate}
+        saving={saving}
+        setSaving={setSaving}
+        t={t}
+        onClose={() => { setEditor(undefined) }}
+        onSaved={(next) => {
+          setSnapshot(next)
+          setEditor(undefined)
+          const created = editor.mode === 'new'
+            && next.collections.find(({ id }) => !snapshot.collections.some(known => known.id === id))
+          if (created) onCreated(created.id)
+        }}
+      />
+    ),
+  }
 }

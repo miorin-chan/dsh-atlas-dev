@@ -11,26 +11,31 @@ and can switch every other third-party bundle in the profile, including other At
 Open **Plugins → Dev** to manage sources, plugin collections and runtime diagnostics.
 Enabling this plugin keeps your default tab unchanged.
 Open another bundle's details and use Back to return to **Dev**.
-The same controls remain available on the plugin's detail page from **Installed**.
+The same controls remain available on the plugin's detail page.
 
-Save the absolute workspace directory holding your sibling plugin checkouts (for example `/work/plugins`),
-and use **npm / Local** in this panel or at the top of any manageable plugin detail page.
+The left column holds search, filters, collections and the workspace directory.
+The right column shows what you select.
+
+Open **Workspace plugins directory** and save the absolute path holding your sibling plugin checkouts
+(for example `/work/plugins`).
+Then use **npm / Local** in this panel or at the top of any manageable plugin detail page.
 A bundle has one source, even when it contains several components.
 
-Use the search box below the workspace path to find installed bundles by name, feature, package or ID.
+Use the search box to find installed bundles by name, feature, package or ID.
 The name or ID of a component also finds the bundle that contains it.
-Choose **Enabled** or **Disabled** to narrow the results.
+Choose **Enabled**, **Disabled**, **Local** or **npm** to narrow the results.
 Press **Esc** in the search box to clear the text.
 Choose **All** with an empty query to restore the full list.
 
-Use the switch beside a bundle in the installed list, or beside a member
-of an expanded collection, to turn it on or off.
+Use the switch beside a bundle in the installed list, or beside a member on the page
+of a collection, to turn it on or off.
 Enable the bundle first to switch one of its plugins.
 These switches work with both npm and local sources.
 To uninstall a bundle, turn it off, then click the red trash button to the left of **npm / Local** and confirm.
 Local source files are kept. A bundle with several components can only be uninstalled as a whole.
 
-At the bottom of the panel, **Plugin collections → New collection** has its own search by name or ID.
+Click **+** beside **Plugin collections** to create one.
+The editor has its own search by name or ID.
 Click a name to add or remove a member. Use the arrow to see individual plugins.
 The editor excludes bundles hidden by DSH and their components.
 Existing collections keep those members read-only and skip them when switching on or off.
@@ -56,12 +61,12 @@ Disable `@miorin/dsh-atlas-dev` in **Plugins** to remove all local-dev controls 
 
 ## Screenshots
 
-**Development Modular Improvement Plan** lists the installed bundles.
-All three in the picture use local source.
+**Dev** lists the installed bundles on the right, with filters and collections on the left.
+All bundles in the picture use local source.
 The screenshots show the Chinese UI.
 
-<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
-width="798" alt="Three bundles linked to local source, each with a source control and an on/off switch"
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img width="800"
+alt="The Dev page: search, filters and two collections on the left, nine local bundles with source controls and switches on the right"
 src="docs/assets/screenshots/main-light.png"> </picture>
 
 [Selecting and switching collection members](docs/assets/screenshots/collection-switches.png)

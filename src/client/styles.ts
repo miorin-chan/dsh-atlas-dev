@@ -1,6 +1,5 @@
 import { knobTriSwitchCss } from '@miorin/dsh-plugin-knobs-ui'
 import { PACKAGE } from '../lib/local-dev-types.js'
-import { SEARCH_FILTER_CSS } from './search-filters.js'
 
 // Bundle row and collection outline patterns align with native Plugin Manager rows. See THIRD-PARTY-NOTICES.md.
 const TAG_CSS = `
@@ -62,9 +61,9 @@ ${TAG_CSS}
   gap: 8px;
   padding: 10px 12px;
   margin-bottom: 14px;
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 38%, var(--dsw-alias-border-l2));
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, var(--dsw-alias-border-l2));
   border-radius: 10px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 6%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 6%, transparent);
 }
 .dsh-atlas-dev-diag-inline {
   margin-bottom: 0;
@@ -143,12 +142,6 @@ ${TAG_CSS}
 
 // Collections list their members; no other surface does.
 const MEMBERS_CSS = `
-.dsh-atlas-dev-members-body {
-  margin: 6px 0 4px 17px;
-  padding: 2px 0 2px 18px;
-  border-left: 1.5px solid var(--dsw-alias-border-l2);
-  min-width: 0;
-}
 .dsh-atlas-dev-member-list {
   list-style: none;
   margin: 0;
@@ -216,10 +209,6 @@ const MEMBERS_CSS = `
     grid-column: 2 / -1;
     justify-self: start;
   }
-  .dsh-atlas-dev-members-body {
-    margin-left: 8px;
-    padding-left: 12px;
-  }
 }
 `
 
@@ -263,20 +252,294 @@ const PANEL_BASE_CSS = `
   border: 0;
 }
 .dsh-atlas-dev-panel {
-  container-type: inline-size;
+  /* What sticks starts below the plugin page's fixed header. DSH either names that distance or the height of its header. */
+  --dev-top: var(--plugin-header-scroll-padding, calc(var(--plugin-header-compact-height, 0px) + 1px));
+  container: dsh-atlas-dev / inline-size;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+/* The tab takes the whole width, like the native list of installed plugins. */
+[data-plugin-body] > [role='tabpanel']:has(.dsh-atlas-dev-panel[data-page]) {
+  max-width: none;
+  padding: 0;
+}
+.dsh-atlas-dev-shell {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  align-items: start;
+}
+.dsh-atlas-dev-rail {
+  box-sizing: border-box;
+  position: sticky;
+  top: var(--dev-top);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100cqh - var(--dev-top));
+  border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
+}
+[data-page] .dsh-atlas-dev-rail {
+  height: calc(100cqh - var(--dev-top));
+}
+.dsh-atlas-dev-rail-list {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 10px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.dsh-atlas-dev-search {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  padding: 14px;
+}
+.dsh-atlas-dev-search input { padding-inline-end: 26px; font-size: 13px; }
+.dsh-atlas-dev-search input::-webkit-search-cancel-button { display: none; }
+.dsh-atlas-dev-search .dsh-atlas-dev-search-clear {
+  position: absolute;
+  inset-block-start: 16px;
+  inset-inline-end: 16px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-nav-group + .dsh-atlas-dev-nav-group { margin-top: 24px; }
+.dsh-atlas-dev-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  margin: 0 3px 6px 6px;
+}
+.dsh-atlas-dev-nav-head > h4 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-atlas-dev-nav-add.dsh-atlas-dev-nav-add {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-atlas-dev-nav-note {
+  margin: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+.dsh-atlas-dev-nav-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The switch lies on its row, so the whole row still opens the collection. */
+.dsh-atlas-dev-nav-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+.dsh-atlas-dev-nav-row > .dsh-atlas-dev-control {
+  position: absolute;
+  inset-inline-end: 6px;
+}
+.dsh-atlas-dev-nav-row:has(> .dsh-atlas-dev-control) > .dsh-atlas-dev-nav-item { padding-inline-end: 58px; }
+.dsh-atlas-dev-nav-item {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: start;
+  cursor: pointer;
+}
+.dsh-atlas-dev-nav-item[aria-current] { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-atlas-dev-nav-copy {
+  display: grid;
+  flex: 1;
   min-width: 0;
 }
-.dsh-atlas-dev-workspace {
-  padding: 2px 0 14px;
-  margin-bottom: 14px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+.dsh-atlas-dev-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.dsh-atlas-dev-field-label {
-  display: block;
-  font-size: 13.5px;
-  line-height: 20px;
+.dsh-atlas-dev-nav-count {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-atlas-dev-nav-path, .dsh-atlas-dev-nav-progress {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-atlas-dev-nav-progress[data-problem] {
+  white-space: normal;
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-atlas-dev-nav-item .dsh-atlas-dev-mosaic {
+  flex: none;
+  place-content: center;
+  width: 24px;
+  height: 24px;
+  --mosaic-cell: 10px;
+  gap: 2px;
+}
+.dsh-atlas-dev-pane {
+  container-type: inline-size;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 24px;
+  scroll-margin-top: var(--dev-top);
+}
+[data-page] .dsh-atlas-dev-pane {
+  max-width: 1040px;
+  margin-inline: auto;
+  padding: 32px 40px 48px;
+}
+.dsh-atlas-dev-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 20px;
+}
+.dsh-atlas-dev-head > .dsh-atlas-dev-copy { flex: 1 1 220px; }
+.dsh-atlas-dev-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
   font-weight: 500;
-  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+h4.dsh-atlas-dev-title {
+  font-size: 15px;
+  line-height: 22px;
+}
+.dsh-atlas-dev-head-art {
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 48px;
+  height: 48px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg, 12px);
+  --mosaic-cell: 17px;
+}
+.dsh-atlas-dev-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.dsh-atlas-dev-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 20px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-bg-module-platform, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent));
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-atlas-dev-hint > span { min-width: 0; overflow-wrap: anywhere; }
+.dsh-atlas-dev-hint > button { flex: none; }
+.dsh-atlas-dev-matches {
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+/* Too narrow for two columns: the rail becomes a search box above one line of chips. The page of a collection has its switch. */
+@container dsh-atlas-dev (max-width: 719px) {
+  .dsh-atlas-dev-shell { grid-template-columns: minmax(0, 1fr); }
+  .dsh-atlas-dev-rail, [data-page] .dsh-atlas-dev-rail {
+    position: static;
+    height: auto;
+    max-height: none;
+    border-inline-end: 0;
+    border-block-end: 0.5px solid var(--dsw-alias-border-l3);
+  }
+  .dsh-atlas-dev-search { padding: 14px 0 10px; }
+  .dsh-atlas-dev-search .dsh-atlas-dev-search-clear { inset-inline-end: 2px; }
+  .dsh-atlas-dev-rail-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0 12px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .dsh-atlas-dev-nav-group, .dsh-atlas-dev-nav-list {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+  }
+  .dsh-atlas-dev-nav-group + .dsh-atlas-dev-nav-group {
+    margin: 0;
+    padding-inline-start: 6px;
+    border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
+  }
+  .dsh-atlas-dev-nav-head { order: 1; margin: 0; }
+  .dsh-atlas-dev-nav-head > h4 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dsh-atlas-dev-nav-add.dsh-atlas-dev-nav-add { width: 30px; height: 30px; }
+  .dsh-atlas-dev-nav-row:has(> .dsh-atlas-dev-control) > .dsh-atlas-dev-nav-item, .dsh-atlas-dev-nav-item {
+    min-height: 30px;
+    max-width: 200px;
+    padding-inline: 10px;
+  }
+  .dsh-atlas-dev-nav-item .dsh-atlas-dev-mosaic { margin-inline-start: -4px; }
+  .dsh-atlas-dev-nav-row > .dsh-atlas-dev-control, .dsh-atlas-dev-nav-path, .dsh-atlas-dev-nav-progress, p.dsh-atlas-dev-nav-note { display: none; }
+  [data-page] .dsh-atlas-dev-rail { padding-inline: 20px; }
+  .dsh-atlas-dev-pane { padding: 16px 0 0; }
+  [data-page] .dsh-atlas-dev-pane { padding: 20px 20px 48px; }
 }
 .dsh-atlas-dev-path-row {
   display: flex;
@@ -300,38 +563,6 @@ const PANEL_BASE_CSS = `
 .dsh-atlas-dev-save.dsh-atlas-dev-save {
   height: 32px;
 }
-${SEARCH_FILTER_CSS}
-.dsh-atlas-dev-search {
-  margin: 12px 0;
-  min-width: 0;
-}
-.dsh-atlas-dev-search-field {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-}
-.dsh-atlas-dev-search-field input { padding-inline-end: 26px; }
-.dsh-atlas-dev-search-field input::-webkit-search-cancel-button { display: none; }
-.dsh-atlas-dev-search-field .dsh-atlas-dev-search-clear {
-  position: absolute;
-  inset-inline-end: 2px;
-  width: 28px;
-  padding: 0;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-atlas-dev-search-options {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 8px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-}
-.dsh-atlas-dev-search-options [role=status]:empty { position: absolute; }
 .dsh-atlas-dev-panel .dsh-search-mark {
   border-radius: 3px;
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
@@ -408,11 +639,6 @@ ${SEARCH_FILTER_CSS}
   height: 24px;
   object-fit: contain;
 }
-.dsh-atlas-dev-icon-btn {
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
-}
 .dsh-atlas-dev-copy {
   min-width: 0;
   transition: opacity 120ms ease;
@@ -431,25 +657,6 @@ ${SEARCH_FILTER_CSS}
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
-}
-.dsh-atlas-dev-expand-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 6px;
-  margin-inline: -6px 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.dsh-atlas-dev-expand-toggle > .dsh-atlas-dev-count {
-  flex: none;
-  white-space: nowrap;
 }
 .dsh-atlas-dev-chevron {
   flex-shrink: 0;
@@ -486,22 +693,18 @@ ${SEARCH_FILTER_CSS}
 `
 
 const PANEL_RESPONSIVE_CSS = `
-.dsh-atlas-dev-expand-toggle:focus-visible,
+.dsh-atlas-dev-nav-item:focus-visible,
 .dsh-atlas-dev-open:focus-visible,
 .dsh-atlas-dev-save:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .dsh-atlas-dev-icon-btn:hover {
-    border-color: var(--dsw-alias-border-l1);
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
   .dsh-atlas-dev-row[data-bundle-state='off']:hover .dsh-atlas-dev-icon,
   .dsh-atlas-dev-row[data-bundle-state='off']:hover .dsh-atlas-dev-copy {
     opacity: 1;
   }
-  .dsh-atlas-dev-expand-toggle:hover {
+  .dsh-atlas-dev-nav-item:hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .dsh-atlas-dev-row:hover .dsh-atlas-dev-open {
@@ -529,8 +732,12 @@ const PANEL_RESPONSIVE_CSS = `
   }
 }
 @media (pointer: coarse) {
-  .dsh-atlas-dev-path-input input {
+  .dsh-atlas-dev-path-input input,
+  .dsh-atlas-dev-search input {
     font-size: 16px;
+  }
+  .dsh-atlas-dev-nav-item {
+    min-height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -544,45 +751,23 @@ const PANEL_RESPONSIVE_CSS = `
 `
 
 const COLLECTIONS_CSS = `
-.dsh-atlas-dev-collections {
-  padding-top: 14px;
-  margin-top: 14px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
-}
-.dsh-atlas-dev-collection-new.dsh-atlas-dev-collection-new {
-  margin-left: auto;
-  padding: 0 10px 0 8px;
-}
-.dsh-atlas-dev-collections-empty {
-  margin: 2px 0 0;
-  max-width: 36rem;
-}
-.dsh-atlas-dev-collection-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .dsh-atlas-dev-count[data-full] {
   color: var(--dsw-alias-label-primary);
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent);
 }
-.dsh-atlas-dev-collection-row .dsh-atlas-dev-open > span {
-  width: 14px;
-  height: 14px;
-}
 .dsh-atlas-dev-mosaic {
   display: grid;
-  grid-template-columns: repeat(2, 13px);
-  grid-auto-rows: 13px;
+  grid-template-columns: repeat(2, var(--mosaic-cell));
+  grid-auto-rows: var(--mosaic-cell);
   gap: 3px;
 }
 .dsh-atlas-dev-mosaic-cell {
   display: grid;
   place-items: center;
 }
-.dsh-atlas-dev-icon .dsh-atlas-dev-mosaic img,
-.dsh-atlas-dev-icon .dsh-atlas-dev-mosaic svg {
-  width: 13px;
-  height: 13px;
+.dsh-atlas-dev-mosaic :is(img, svg) {
+  width: var(--mosaic-cell);
+  height: var(--mosaic-cell);
   object-fit: contain;
   border-radius: 3px;
 }
@@ -623,14 +808,14 @@ const COLLECTIONS_CSS = `
   overflow-wrap: anywhere;
 }
 
-/* A finished batch that left something undone stays under its row until dismissed. */
+/* A finished batch that left something undone stays on its page until dismissed. */
 .dsh-atlas-dev-collection-issues {
   display: grid;
   gap: 6px;
-  margin: 8px 0 2px 48px;
+  margin: 0 0 16px;
   padding: 8px 6px 8px 10px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning-primary)) 7%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, transparent);
 }
 .dsh-atlas-dev-collection-issues-head {
   display: flex;
@@ -691,18 +876,13 @@ const COLLECTIONS_CSS = `
 .dsh-atlas-dev-collection-outcome {
   font-weight: 500;
   white-space: nowrap;
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning-primary));
+  color: var(--dsw-alias-state-warn-primary);
 }
 .dsh-atlas-dev-collection-outcome[data-outcome='failed'],
 .dsh-atlas-dev-collection-outcome[data-outcome='not-run'] {
   color: var(--dsw-alias-state-error-primary);
 }
 
-@container (max-width: 520px) {
-  .dsh-atlas-dev-collection-issues {
-    margin-left: 0;
-  }
-}
 `
 
 // The collection editor and delete confirmation render through the native Modal portal, outside the panel;
@@ -1083,7 +1263,7 @@ export const OVERLAY_PILL_CSS = `
   gap: 2px;
   max-width: min(360px, calc(100vw - 32px));
   padding: 3px 4px 3px 6px;
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 55%, var(--dsw-alias-border-l2));
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-border-l2));
   border-radius: 999px;
   corner-shape: round;
   background: var(--dsw-alias-bg-layer-floating, var(--dsw-alias-bg-primary));

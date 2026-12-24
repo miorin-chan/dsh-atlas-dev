@@ -1,7 +1,10 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import type { BundleLocalDevStatus } from './local-dev-types.js'
 import { aliasesFor, combine, fields, matchParts, searchTerms, type Match } from './search-match.js'
-import type { SearchFilter } from './search-state.js'
+
+/** Ways to narrow the installed bundles. Each bundle is either on or off, and comes from either source. */
+export const BUNDLE_FILTERS = ['all', 'enabled', 'disabled', 'local', 'npm'] as const
+export type BundleFilter = typeof BUNDLE_FILTERS[number]
 
 function rowFields(row: BundleInfo['rows'][number]) {
   return [
@@ -17,7 +20,7 @@ export function createBundleSearch(
   const index = bundles.map(status => {
     const name = status.packageName
     const bundle = metadata.get(name)
-    const state = (bundle?.enabled ?? status.enabled) ? 'enabled' : 'disabled'
+    const filters: readonly BundleFilter[] = ['all', (bundle?.enabled ?? status.enabled) ? 'enabled' : 'disabled', status.mode]
     const sources = [
       ...fields('title', bundle?.meta?.title), ...fields('identifier', name), ...aliasesFor(name),
       ...fields('description', bundle?.meta?.description), ...fields('description', bundle?.description),
@@ -27,15 +30,15 @@ export function createBundleSearch(
       const sources = rowFields(row)
       return { sources, text: combine(sources) }
     }) ?? []
-    return { name, state, sources, text: combine(sources), rows }
+    return { name, filters, sources, text: combine(sources), rows }
   })
 
-  return (query: string, filter: SearchFilter) => {
+  return (query: string, filter: BundleFilter) => {
     const terms = searchTerms(query)
     if (!terms.length && filter === 'all') return undefined
     const matches = new Map<string, Match>()
     for (const group of index) {
-      if (filter !== 'all' && group.state !== filter) continue
+      if (!group.filters.includes(filter)) continue
       const missing = terms.filter(term => !matchParts(group.text, term))
       const row = missing.length ? group.rows.find(row => missing.every(term => matchParts(row.text, term))) : undefined
       if (missing.length && !row) continue
