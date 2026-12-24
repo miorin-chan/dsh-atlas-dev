@@ -50,7 +50,12 @@ function layout(ids: string[], arrange: Arrange, hasAction: boolean) {
       ${strip}:has(> ${tab}[aria-selected="true"]) > ${indicator} { transform: translateX(${position * 100}%) !important; }`
   })
   const css = `
-    ${wrapper} { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+    /* Scrolling clips on every side. DSH draws the selected tab's line 8px below it, and focus rings and the
+       first tab reach past the strip, so the padding keeps them inside and the margins keep the strip in place. */
+    ${wrapper} {
+      box-sizing: content-box; max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin;
+      padding: 6px 6px 9px 12px; margin: -6px -6px -9px -12px;
+    }
     ${strip} { reading-flow: grid-rows; flex: none; width: max-content; }
     ${strip} > ${button} { white-space: nowrap; }
     @container (width < 600px) {
