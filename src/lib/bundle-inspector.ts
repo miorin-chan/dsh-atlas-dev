@@ -1,10 +1,13 @@
 import { glob, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { HIDDEN_BUNDLES } from './collection-visibility.js'
 import {
   isPackageName,
   LocalDevError,
+  PACKAGE,
   packageBasename,
   type UninstalledCheckout,
+  type UninstalledWorkspaceBundle,
   type WorkspaceBundleMeta,
 } from './local-dev-types.js'
 
@@ -28,17 +31,26 @@ export interface CheckedBundle {
   readonly version: string
 }
 
-export interface ScannedWorkspaceBundle {
-  readonly packageName: string
-  readonly meta?: WorkspaceBundleMeta
-  readonly checkout: UninstalledCheckout
-  readonly pureMetaCarrier: boolean
-  readonly dependencies: readonly string[]
-}
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
+    : undefined
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+function exportTarget(value: unknown): string | undefined {
+  return nonEmptyString(typeof value === 'string' ? value : asRecord(value)?.default)
+}
+
+function toLocalizedMap(entries: Record<string, string>, fallback?: string): { readonly en: string; readonly [locale: string]: string } | undefined {
+  const keys = Object.keys(entries)
+  return keys.length > 0
+    ? { ...entries, en: entries.en ?? fallback ?? entries.zh ?? entries[keys[0]] }
     : undefined
 }
 
@@ -68,18 +80,29 @@ function resolveInside(root: string, value: unknown, label: string): string {
   return target
 }
 
-async function checkedFile(root: string, value: unknown, label: string): Promise<string> {
+async function checkedFile(root: string, value: unknown, label: string, maxBytes?: number): Promise<string> {
   const path = resolveInside(root, value, label)
   try {
     const actual = await realpath(path)
-    if (!isInside(root, actual) || hasExcludedSegment(relative(root, actual)) || !(await stat(actual)).isFile()) {
+    const info = await stat(actual)
+    if (!isInside(root, actual) || hasExcludedSegment(relative(root, actual)) || !info.isFile()) {
       throw new Error(`${label} must resolve to a file inside ${root}: ${path}`)
     }
+    if (maxBytes !== undefined && info.size > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes: ${path}`)
+    }
+    return actual
   } catch (error) {
     if (isMissing(error)) throw new Error(`${label} not found: ${path}`, { cause: error })
     throw error
   }
-  return path
+}
+
+async function readBoundedRecord(root: string, relPath: string, maxBytes: number): Promise<Record<string, unknown> | undefined> {
+  const actual = await checkedFile(root, relPath, relPath, maxBytes)
+  const bytes = await readFile(actual)
+  if (bytes.length > maxBytes) return undefined
+  return asRecord(JSON.parse(bytes.toString('utf8')))
 }
 
 async function checkExport(root: string, value: unknown, label: string): Promise<void> {
@@ -142,12 +165,8 @@ export async function readCheckedBundle(dir: string, expectedName?: string): Pro
     await checkedFile(root, manifest.main, `${manifest.name} main`)
   }
 
-  if (dsh?.client !== undefined) {
-    const client = asRecord(manifest.exports)?.['./client']
-    const target = typeof client === 'string' ? client : asRecord(client)?.default
-    if (typeof target !== 'string') {
-      throw new Error(`${manifest.name}: dsh.client requires a built ./client export`)
-    }
+  if (dsh?.client !== undefined && exportTarget(asRecord(manifest.exports)?.['./client']) === undefined) {
+    throw new Error(`${manifest.name}: dsh.client requires a built ./client export`)
   }
   if (manifest.icon !== undefined) {
     await checkedFile(root, manifest.icon, `${manifest.name} icon`)
@@ -203,27 +222,14 @@ function hasCodeExport(value: unknown): boolean {
 }
 
 async function readPassiveIcon(root: string, manifest: Record<string, unknown>): Promise<string | undefined> {
-  const manifestIcon = typeof manifest.icon === 'string' && manifest.icon.trim() !== ''
-    ? manifest.icon
-    : undefined
-  const exportedIcon = asRecord(manifest.exports)?.['./icon']
-  const iconSpec = manifestIcon
-    ?? (typeof exportedIcon === 'string'
-      ? exportedIcon
-      : typeof asRecord(exportedIcon)?.default === 'string'
-        ? asRecord(exportedIcon)!.default as string
-        : undefined)
+  const iconSpec = nonEmptyString(manifest.icon) ?? exportTarget(asRecord(manifest.exports)?.['./icon'])
   if (iconSpec === undefined) return undefined
   try {
-    const target = await checkedFile(root, iconSpec, 'icon')
-    const actual = await realpath(target)
+    const actual = await checkedFile(root, iconSpec, 'icon', MAX_ICON_BYTES)
     const mediaType = ICON_MEDIA_TYPES.get(extname(actual).toLowerCase())
     if (mediaType === undefined) return undefined
-    const info = await stat(actual)
-    if (!info.isFile() || info.size > MAX_ICON_BYTES) return undefined
     const bytes = await readFile(actual)
-    if (bytes.length > MAX_ICON_BYTES) return undefined
-    return `data:${mediaType};base64,${bytes.toString('base64')}`
+    return bytes.length > MAX_ICON_BYTES ? undefined : `data:${mediaType};base64,${bytes.toString('base64')}`
   } catch {
     return undefined
   }
@@ -235,28 +241,19 @@ async function readPassiveBundleMeta(
 ): Promise<WorkspaceBundleMeta | undefined> {
   const titles: Record<string, string> = {}
   const descriptions: Record<string, string> = {}
-  const localeCandidate = join(root, 'locale')
   try {
-    const localeDir = await realpath(localeCandidate)
+    const localeDir = await realpath(join(root, 'locale'))
     if (dirname(localeDir) === root && (await stat(localeDir)).isDirectory()) {
-      const files = await readdir(localeDir, { withFileTypes: true })
-      for (const file of files) {
-        const match = LOCALE_FILE_PATTERN.exec(file.name)
+      for (const name of (await readdir(localeDir)).sort(compareText)) {
+        const match = LOCALE_FILE_PATTERN.exec(name)
         if (!match) continue
         const lang = match[1].toLowerCase()
         try {
-          const path = await checkedFile(root, `locale/${file.name}`, `locale/${file.name}`)
-          const actual = await realpath(path)
-          const info = await stat(actual)
-          if (!info.isFile() || info.size > MAX_LOCALE_BYTES) continue
-          const parsed = asRecord(JSON.parse(await readFile(actual, 'utf8')))
-          const meta = asRecord(parsed?.meta)
-          if (typeof meta?.title === 'string' && meta.title.trim() !== '') {
-            titles[lang] = meta.title.trim()
-          }
-          if (typeof meta?.description === 'string' && meta.description.trim() !== '') {
-            descriptions[lang] = meta.description.trim()
-          }
+          const meta = asRecord((await readBoundedRecord(root, `locale/${name}`, MAX_LOCALE_BYTES))?.meta)
+          const titleText = nonEmptyString(meta?.title)
+          const descText = nonEmptyString(meta?.description)
+          if (titleText !== undefined) titles[lang] = titleText
+          if (descText !== undefined) descriptions[lang] = descText
         } catch {
           // Skip malformed or escaping locale files without dropping the bundle.
         }
@@ -266,19 +263,9 @@ async function readPassiveBundleMeta(
     // Missing or unreadable locale directory is optional.
   }
 
-  const titleKeys = Object.keys(titles)
-  const title = titleKeys.length > 0
-    ? { ...titles, en: titles.en ?? titles.zh ?? titles[titleKeys[0]] }
-    : undefined
-
-  const pkgDesc = typeof manifest.description === 'string' && manifest.description.trim() !== ''
-    ? manifest.description.trim()
-    : undefined
-  const descriptionKeys = Object.keys(descriptions)
-  const description = descriptionKeys.length > 0
-    ? { ...descriptions, en: descriptions.en ?? pkgDesc ?? descriptions.zh ?? descriptions[descriptionKeys[0]] }
-    : pkgDesc
-
+  const title = toLocalizedMap(titles)
+  const pkgDesc = nonEmptyString(manifest.description)
+  const description = toLocalizedMap(descriptions, pkgDesc) ?? pkgDesc
   const icon = await readPassiveIcon(root, manifest)
   if (title === undefined && description === undefined && icon === undefined) return undefined
   return {
@@ -288,10 +275,13 @@ async function readPassiveBundleMeta(
   }
 }
 
-export async function scanWorkspaceBundles(realWorkspaceDir: string): Promise<ScannedWorkspaceBundle[]> {
+export async function scanWorkspaceBundles(
+  realWorkspaceDir: string,
+  installedPackages: ReadonlySet<string>,
+): Promise<UninstalledWorkspaceBundle[]> {
   const entries = (await readdir(realWorkspaceDir, { withFileTypes: true }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  const found = new Map<string, { readonly dirName: string; readonly bundle: ScannedWorkspaceBundle }>()
+    .sort((a, b) => compareText(a.name, b.name))
+  const found = new Map<string, { readonly canonical: boolean; readonly bundle: UninstalledWorkspaceBundle }>()
 
   for (const entry of entries) {
     if (entry.name.startsWith('.') || EXCLUDED_ENTRIES.has(entry.name)) continue
@@ -308,26 +298,20 @@ export async function scanWorkspaceBundles(realWorkspaceDir: string): Promise<Sc
       continue
     }
 
-    let manifest: Record<string, unknown> | undefined
-    try {
-      const manifestPath = await checkedFile(realCandidate, 'package.json', 'package.json')
-      const actualManifest = await realpath(manifestPath)
-      const info = await stat(actualManifest)
-      if (!info.isFile() || info.size > MAX_MANIFEST_BYTES) continue
-      manifest = asRecord(JSON.parse(await readFile(actualManifest, 'utf8')))
-    } catch {
-      continue
-    }
+    const manifest = await readBoundedRecord(realCandidate, 'package.json', MAX_MANIFEST_BYTES).catch(() => undefined)
     if (!manifest || !isPackageName(manifest.name)) continue
     const dsh = asRecord(manifest.dsh)
     if (asRecord(dsh?.bundle) === undefined) continue
 
     const packageName = manifest.name
-    const hasRuntimeEntry = manifest.main !== undefined
-      || dsh?.client !== undefined
-      || hasCodeExport(manifest.exports)
+    if (packageName === PACKAGE || HIDDEN_BUNDLES.has(packageName) || installedPackages.has(packageName)) continue
+    const hasRuntimeEntry = manifest.main !== undefined || dsh?.client !== undefined || hasCodeExport(manifest.exports)
     const dependencies = Object.keys(asRecord(manifest.dependencies) ?? {}).filter(isPackageName)
-    const pureMetaCarrier = !hasRuntimeEntry && dependencies.length > 0
+    if (!hasRuntimeEntry && dependencies.length > 0 && dependencies.every(dep => installedPackages.has(dep))) continue
+
+    const canonical = entry.name === packageBasename(packageName)
+    const existing = found.get(packageName)
+    if (existing !== undefined && (existing.canonical || !canonical)) continue
 
     let checkout: UninstalledCheckout
     try {
@@ -346,23 +330,15 @@ export async function scanWorkspaceBundles(realWorkspaceDir: string): Promise<Sc
     }
 
     const meta = await readPassiveBundleMeta(realCandidate, manifest)
-    const scanned: ScannedWorkspaceBundle = {
-      packageName,
-      ...(meta !== undefined ? { meta } : {}),
-      checkout,
-      pureMetaCarrier,
-      dependencies,
-    }
-    const existing = found.get(packageName)
-    const canonicalDirName = packageBasename(packageName)
-    if (existing === undefined || (existing.dirName !== canonicalDirName && entry.name === canonicalDirName)) {
-      found.set(packageName, { dirName: entry.name, bundle: scanned })
-    }
+    found.set(packageName, {
+      canonical,
+      bundle: { packageName, ...(meta !== undefined ? { meta } : {}), checkout },
+    })
   }
 
   return [...found.values()]
     .map(item => item.bundle)
-    .sort((a, b) => (a.packageName < b.packageName ? -1 : a.packageName > b.packageName ? 1 : 0))
+    .sort((a, b) => compareText(a.packageName, b.packageName))
 }
 
 export function resolveBundleRootFromInfo(profileDir: string, bundle: { readonly name: string; readonly source?: string }): string {

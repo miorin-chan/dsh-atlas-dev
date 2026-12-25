@@ -11,6 +11,7 @@ import { readDshRuntimeVersion, resolveRegistryInstallSpec, resolveTargetVersion
 
 function createBundleDir(dir: string, name: string, version: string, extra: {
   enginesDsh?: string
+  manifest?: Record<string, unknown>
 } = {}) {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'index.js'), `export const name = ${JSON.stringify(name)}; export function apply() {}\n`)
@@ -26,6 +27,7 @@ function createBundleDir(dir: string, name: string, version: string, extra: {
       bundle: { patch: './cordis.patch.yml' },
       client: { platform: 'web', immediately: true },
     },
+    ...extra.manifest,
   }, null, 2)}\n`)
 }
 
@@ -611,14 +613,23 @@ test('scans uninstalled workspace bundles passively and excludes installed, moun
   mkdirSync(workspaceDir, { recursive: true })
   mkdirSync(outsideDir, { recursive: true })
 
+  const writeCarrier = (dirName: string, name: string, dependencies: Record<string, string>) => {
+    const dir = join(workspaceDir, dirName)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'cordis.patch.yml'), '- insert: []\n')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name,
+      version: '0.1.0',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies,
+    }))
+  }
+
   // 1. Valid uninstalled private bundle with locale metadata and icon.svg.
   const privateDir = join(workspaceDir, 'dsh-new-private')
-  createBundleDir(privateDir, '@miorin/dsh-new-private', '0.1.0')
-  const privateManifest = JSON.parse(readFileSync(join(privateDir, 'package.json'), 'utf8'))
-  privateManifest.private = true
-  privateManifest.icon = './icon.svg'
-  privateManifest.description = 'Fallback English description'
-  writeFileSync(join(privateDir, 'package.json'), JSON.stringify(privateManifest, null, 2))
+  createBundleDir(privateDir, '@miorin/dsh-new-private', '0.1.0', {
+    manifest: { private: true, icon: './icon.svg', description: 'Fallback English description' },
+  })
   writeFileSync(join(privateDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
   mkdirSync(join(privateDir, 'locale'), { recursive: true })
   writeFileSync(join(privateDir, 'locale', 'zh.json'), JSON.stringify({
@@ -630,81 +641,64 @@ test('scans uninstalled workspace bundles passively and excludes installed, moun
 
   // 2. Valid uninstalled bundle without locale dir (uses manifest description fallback).
   const plainDir = join(workspaceDir, 'dsh-plain-desc')
-  createBundleDir(plainDir, '@miorin/dsh-plain-desc', '0.2.3')
-  const plainManifest = JSON.parse(readFileSync(join(plainDir, 'package.json'), 'utf8'))
-  plainManifest.description = 'Plain manifest summary'
-  writeFileSync(join(plainDir, 'package.json'), JSON.stringify(plainManifest, null, 2))
+  createBundleDir(plainDir, '@miorin/dsh-plain-desc', '0.2.3', {
+    manifest: { description: 'Plain manifest summary' },
+  })
 
   // 3. Invalid uninstalled bundle missing built client.js.
   const brokenDir = join(workspaceDir, 'dsh-unbuilt')
   createBundleDir(brokenDir, '@miorin/dsh-unbuilt', '0.0.1')
   rmSync(join(brokenDir, 'client.js'))
 
-  // 4. Already installed local & npm bundles, disabled bundle, self, and official bundle.
-  createBundleDir(join(workspaceDir, 'dsh-installed-local'), '@miorin/dsh-installed-local', '0.1.0')
-  createBundleDir(join(workspaceDir, 'dsh-installed-npm'), '@miorin/dsh-installed-npm', '0.1.0')
-  createBundleDir(join(workspaceDir, 'dsh-disabled'), '@miorin/dsh-disabled', '0.1.0')
-  createBundleDir(join(workspaceDir, 'dsh-atlas-dev'), PACKAGE, '0.1.3')
-  createBundleDir(join(workspaceDir, 'dsh-base'), '@deepseek-ai/dsh-base', '0.4.0-alpha.1')
+  // 4. Already installed local & npm bundles, disabled bundle, self, official bundle, and mounted member.
+  for (const [dirName, pkg, version] of [
+    ['dsh-installed-local', '@miorin/dsh-installed-local', '0.1.0'],
+    ['dsh-installed-npm', '@miorin/dsh-installed-npm', '0.1.0'],
+    ['dsh-disabled', '@miorin/dsh-disabled', '0.1.0'],
+    ['dsh-atlas-dev', PACKAGE, '0.1.3'],
+    ['dsh-base', '@deepseek-ai/dsh-base', '0.4.0-alpha.1'],
+    ['dsh-mounted-member', '@miorin/dsh-mounted-member', '0.1.0'],
+    ['aaa-alias-plain', '@miorin/dsh-plain-desc', '0.9.9'],
+    ['.hidden-plugin', '@miorin/dsh-hidden-dir', '0.1.0'],
+  ] as const) {
+    createBundleDir(join(workspaceDir, dirName), pkg, version)
+  }
 
-  // 5. Component mounted via another installed bundle's rows.
-  createBundleDir(join(workspaceDir, 'dsh-mounted-member'), '@miorin/dsh-mounted-member', '0.1.0')
+  // 5. Pure meta carrier whose dependencies are all installed (excluded) vs partially installed (included).
+  writeCarrier('dsh-carrier-full', '@miorin/dsh-carrier-full', {
+    '@miorin/dsh-installed-local': '^0.1.0',
+    '@miorin/dsh-mounted-member': '^0.1.0',
+  })
+  writeCarrier('dsh-carrier-partial', '@miorin/dsh-carrier-partial', {
+    '@miorin/dsh-installed-local': '^0.1.0',
+    '@miorin/dsh-new-private': '^0.1.0',
+  })
 
-  // 6. Pure meta carrier whose dependencies are all installed (excluded) vs partially installed (included).
-  const satisfiedCarrier = join(workspaceDir, 'dsh-carrier-full')
-  mkdirSync(satisfiedCarrier, { recursive: true })
-  writeFileSync(join(satisfiedCarrier, 'cordis.patch.yml'), '- insert: []\n')
-  writeFileSync(join(satisfiedCarrier, 'package.json'), JSON.stringify({
-    name: '@miorin/dsh-carrier-full',
-    version: '0.1.0',
-    dsh: { bundle: { patch: './cordis.patch.yml' } },
-    dependencies: {
-      '@miorin/dsh-installed-local': '^0.1.0',
-      '@miorin/dsh-mounted-member': '^0.1.0',
-    },
-  }))
-  const partialCarrier = join(workspaceDir, 'dsh-carrier-partial')
-  mkdirSync(partialCarrier, { recursive: true })
-  writeFileSync(join(partialCarrier, 'cordis.patch.yml'), '- insert: []\n')
-  writeFileSync(join(partialCarrier, 'package.json'), JSON.stringify({
-    name: '@miorin/dsh-carrier-partial',
-    version: '0.1.0',
-    dsh: { bundle: { patch: './cordis.patch.yml' } },
-    dependencies: {
-      '@miorin/dsh-installed-local': '^0.1.0',
-      '@miorin/dsh-new-private': '^0.1.0',
-    },
-  }))
-
-  // 7. Noise directories: dot dir, non-bundle package, malformed package.json, escaping symlink.
-  createBundleDir(join(workspaceDir, '.hidden-plugin'), '@miorin/dsh-hidden-dir', '0.1.0')
-  const nonBundle = join(workspaceDir, 'plain-npm-lib')
-  mkdirSync(nonBundle, { recursive: true })
-  writeFileSync(join(nonBundle, 'package.json'), JSON.stringify({ name: '@miorin/plain-lib', version: '1.0.0' }))
-  const malformed = join(workspaceDir, 'broken-json')
-  mkdirSync(malformed, { recursive: true })
-  writeFileSync(join(malformed, 'package.json'), '{not-json')
+  // 6. Noise directories: non-bundle package, malformed package.json, and escaping symlink.
+  mkdirSync(join(workspaceDir, 'plain-npm-lib'), { recursive: true })
+  writeFileSync(join(workspaceDir, 'plain-npm-lib', 'package.json'), JSON.stringify({ name: '@miorin/plain-lib', version: '1.0.0' }))
+  mkdirSync(join(workspaceDir, 'broken-json'), { recursive: true })
+  writeFileSync(join(workspaceDir, 'broken-json', 'package.json'), '{not-json')
   const escaped = join(outsideDir, 'dsh-escaped')
   createBundleDir(escaped, '@miorin/dsh-escaped', '0.1.0')
   symlinkSync(escaped, join(workspaceDir, 'dsh-escaped'))
 
-  // 8. Duplicate package name: canonical directory name wins over alias directory name.
-  const aliasDir = join(workspaceDir, 'aaa-alias-plain')
-  createBundleDir(aliasDir, '@miorin/dsh-plain-desc', '0.9.9')
-
   const { manager, installed } = createMemoryManager(profileDir, new Map())
-  installed.set(PACKAGE, {
-    name: PACKAGE, version: '0.1.3', source: `link:${workspaceDir}/dsh-atlas-dev`, enabled: true, official: false, removable: true,
-  })
-  installed.set('@miorin/dsh-installed-local', {
-    name: '@miorin/dsh-installed-local', version: '0.1.0', source: `link:${workspaceDir}/dsh-installed-local`, enabled: true, official: false, removable: true,
-  })
-  installed.set('@miorin/dsh-installed-npm', {
-    name: '@miorin/dsh-installed-npm', version: '0.1.0', source: '@miorin/dsh-installed-npm@0.1.0', enabled: true, official: false, removable: true, update: 'registry',
-  })
-  installed.set('@miorin/dsh-disabled', {
-    name: '@miorin/dsh-disabled', version: '0.1.0', source: `link:${workspaceDir}/dsh-disabled`, enabled: false, official: false, removable: true,
-  })
+  const addInstalled = (name: string, extra: Partial<Parameters<typeof installed.set>[1]> = {}) => {
+    installed.set(name, {
+      name,
+      version: '0.1.0',
+      source: `link:${workspaceDir}/${name.split('/')[1]}`,
+      enabled: true,
+      official: false,
+      removable: true,
+      ...extra,
+    })
+  }
+  addInstalled(PACKAGE, { version: '0.1.3' })
+  addInstalled('@miorin/dsh-installed-local')
+  addInstalled('@miorin/dsh-installed-npm', { source: '@miorin/dsh-installed-npm@0.1.0', update: 'registry' })
+  addInstalled('@miorin/dsh-disabled', { enabled: false })
   const baseListBundles = manager.listBundles.bind(manager)
   const scanManager: PluginManagerLike = {
     ...manager,

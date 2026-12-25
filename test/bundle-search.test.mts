@@ -53,17 +53,15 @@ test('combines one filter with every keyword and prefers the live state over the
   assert.deepEqual([...search('', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
   assert.deepEqual([...search('', 'local')!.keys()], [kit])
   assert.deepEqual([...search('', 'npm')!.keys()], [solo])
-  assert.equal(search('Context Continuation', 'all')!.size, 0)
-  assert.equal(search('Context Continuation', 'enabled')!.size, 0)
-  assert.equal(search('Context Continuation', 'disabled')!.size, 0)
-  assert.equal(search('Context Continuation', 'local')!.size, 0)
-  assert.equal(search('Context Continuation', 'npm')!.size, 0)
-  assert.deepEqual([...search('上下文接续', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
-  assert.deepEqual([...search('工作记录', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
-  assert.deepEqual([...search('dsh-file-based-context-continuation', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
-  assert.equal(search('history', 'notInstalled')!.size, 0)
-  assert.equal(search('history', 'disabled')!.size, 0)
-  assert.equal(search('history', 'npm')!.size, 0)
+  for (const excluded of ['all', 'enabled', 'disabled', 'local', 'npm'] as const) {
+    assert.equal(search('Context Continuation', excluded)!.size, 0, excluded)
+  }
+  for (const query of ['上下文接续', '工作记录', 'dsh-file-based-context-continuation']) {
+    assert.deepEqual([...search(query, 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'], query)
+  }
+  for (const excluded of ['notInstalled', 'disabled', 'npm'] as const) {
+    assert.equal(search('history', excluded)!.size, 0, excluded)
+  }
   const off = createBundleSearch(statuses, new Map([[kit, { ...catalog, enabled: false }]]))
   assert.equal(off('', 'enabled')!.size, 0)
   assert.deepEqual([...off('history', 'disabled')!.keys()], [kit])

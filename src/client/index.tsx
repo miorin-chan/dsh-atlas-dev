@@ -324,9 +324,7 @@ export function apply(ctx: ClientContext): void {
         : !install
           ? t('installInDevTab')
           : undefined
-    const subtitle = title !== item.packageName
-      ? (item.checkout.version ? `${item.packageName} · ${item.checkout.version}` : item.packageName)
-      : item.checkout.version
+    const subtitle = [title !== item.packageName && item.packageName, item.checkout.version].filter(Boolean).join(' · ')
 
     return (
       <li
@@ -381,8 +379,8 @@ export function apply(ctx: ClientContext): void {
 
   function DevPanelContent({ useRemoteAccess, openPackage, install, visit }: PanelProps) {
     const canInstall = useRemoteAccess('pluginManager/installBundle')
-    const canSwitch = useCanSwitch(useRemoteAccess)
     const canRemove = useRemoteAccess('pluginManager/removeBundle')
+    const canSwitch = canInstall && canRemove
     const canListPlugins = useRemoteAccess('pluginManager/listPlugins')
     const canSetBundles = useRemoteAccess('pluginManager/setBundleEnabled')
     const canSetPlugins = useRemoteAccess('pluginManager/setPluginEnabled')
@@ -649,12 +647,14 @@ export function apply(ctx: ClientContext): void {
               {t('retry')}
             </Button>
           </div>
-        ) : filter === 'notInstalled' ? (
-          !visibleUninstalled.length && !query.trim() ? (
-            <p className="dsh-atlas-dev-status">{t('emptyFilter')}</p>
-          ) : (
-            <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
-              {visibleUninstalled.map(item => (
+        ) : filter !== 'notInstalled' && !overview?.bundles.length ? (
+          <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
+        ) : !(filter === 'notInstalled' ? visibleUninstalled : visible).length && !query.trim() ? (
+          <p className="dsh-atlas-dev-status">{t('emptyFilter')}</p>
+        ) : (
+          <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
+            {filter === 'notInstalled'
+              ? visibleUninstalled.map(item => (
                 <UninstalledBundleRow
                   key={item.packageName}
                   item={item}
@@ -664,41 +664,33 @@ export function apply(ctx: ClientContext): void {
                   canInstall={canInstall}
                   install={install}
                 />
+              ))
+              : visible.map((status, index) => (
+                <BundleDevRow
+                  key={status.packageName}
+                  status={status}
+                  bundleInfo={bundleMeta.get(status.packageName)}
+                  hit={query.trim() ? result?.get(status.packageName) : undefined}
+                  reasonLabel={reasonLabel}
+                  switches={switches}
+                  title={resolveTitle(status.packageName)}
+                  idPrefix={`${listId}-b-${index}`}
+                  workspaceDirValid={overview?.workspaceDirValid ?? false}
+                  busy={busy}
+                  switching={busyTarget === status.packageName}
+                  canSwitch={canSwitch}
+                  canRemove={canRemove}
+                  uninstalling={removal.pending === status.packageName}
+                  openPackage={openPackage}
+                  faultCount={countBundleFaults(status)}
+                  error={switchError?.packageName === status.packageName ? switchError : undefined}
+                  onAction={req => { void runAction(req) }}
+                  onUninstall={() => {
+                    setSwitchError(undefined)
+                    void removal.uninstall(status.packageName, resolveTitle(status.packageName))
+                  }}
+                />
               ))}
-            </ul>
-          )
-        ) : !overview?.bundles.length ? (
-          <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
-        ) : !visible.length && !query.trim() ? (
-          <p className="dsh-atlas-dev-status">{t('emptyFilter')}</p>
-        ) : (
-          <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
-            {visible.map((status, index) => (
-              <BundleDevRow
-                key={status.packageName}
-                status={status}
-                bundleInfo={bundleMeta.get(status.packageName)}
-                hit={query.trim() ? result?.get(status.packageName) : undefined}
-                reasonLabel={reasonLabel}
-                switches={switches}
-                title={resolveTitle(status.packageName)}
-                idPrefix={`${listId}-b-${index}`}
-                workspaceDirValid={overview?.workspaceDirValid ?? false}
-                busy={busy}
-                switching={busyTarget === status.packageName}
-                canSwitch={canSwitch}
-                canRemove={canRemove}
-                uninstalling={removal.pending === status.packageName}
-                openPackage={openPackage}
-                faultCount={countBundleFaults(status)}
-                error={switchError?.packageName === status.packageName ? switchError : undefined}
-                onAction={req => { void runAction(req) }}
-                onUninstall={() => {
-                  setSwitchError(undefined)
-                  void removal.uninstall(status.packageName, resolveTitle(status.packageName))
-                }}
-              />
-            ))}
           </ul>
         )}
       </>

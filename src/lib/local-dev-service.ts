@@ -9,7 +9,6 @@ import {
   validateWorkspaceDir,
   type CheckedBundle,
 } from './bundle-inspector.js'
-import { HIDDEN_BUNDLES } from './collection-visibility.js'
 import {
   LocalDevError,
   NPM_REGISTRY,
@@ -20,7 +19,6 @@ import {
   type LocalDevOverview,
   type LocalDevRequest,
   type SourceMode,
-  type UninstalledWorkspaceBundle,
   type UnmanageableReason,
 } from './local-dev-types.js'
 import {
@@ -90,8 +88,8 @@ function changeDiagnostic(result: ChangeResult): string {
 }
 
 function packageNameOfSpecifier(specifier: string): string {
-  const parts = specifier.split('/')
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+  const parts = specifier.trim().split('/')
+  return parts[0]?.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? '')
 }
 
 function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus): number {
@@ -147,22 +145,9 @@ export class LocalDevService {
     }
     bundles.sort(compareOverviewBundles)
 
-    let uninstalled: UninstalledWorkspaceBundle[] = []
-    if (realWorkspaceDir !== undefined) {
-      const scanned = await scanWorkspaceBundles(realWorkspaceDir)
-      uninstalled = scanned
-        .filter(item => {
-          if (item.packageName === PACKAGE || HIDDEN_BUNDLES.has(item.packageName)) return false
-          if (installedPackageNames.has(item.packageName)) return false
-          if (item.pureMetaCarrier && item.dependencies.every(dep => installedPackageNames.has(dep))) return false
-          return true
-        })
-        .map(({ packageName, meta, checkout }) => ({
-          packageName,
-          ...(meta !== undefined ? { meta } : {}),
-          checkout,
-        }))
-    }
+    const uninstalled = realWorkspaceDir !== undefined
+      ? await scanWorkspaceBundles(realWorkspaceDir, installedPackageNames)
+      : []
 
     return {
       workspaceDir,

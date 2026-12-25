@@ -13,6 +13,28 @@ function rowFields(row: BundleInfo['rows'][number]) {
   ]
 }
 
+function indexEntry(
+  name: string,
+  filters: readonly BundleFilter[],
+  meta: BundleInfo['meta'] | UninstalledWorkspaceBundle['meta'],
+  extraDescription?: string,
+  rawRows: readonly BundleInfo['rows'][number][] = [],
+) {
+  const sources = [
+    ...fields('title', meta?.title),
+    ...fields('identifier', name),
+    ...aliasesFor(name),
+    ...fields('description', meta?.description),
+    ...fields('description', extraDescription),
+  ]
+  // A bundle can declare several rows. Never pool terms across siblings.
+  const rows = rawRows.map(row => {
+    const rowSources = rowFields(row)
+    return { sources: rowSources, text: combine(rowSources) }
+  })
+  return { name, filters, sources, text: combine(sources), rows }
+}
+
 /** The overview determines order and source controls. Manager metadata only enriches those entries. */
 export function createBundleSearch(
   bundles: readonly BundleLocalDevStatus[],
@@ -21,35 +43,11 @@ export function createBundleSearch(
 ) {
   const index = [
     ...bundles.map(status => {
-      const name = status.packageName
-      const bundle = metadata.get(name)
+      const bundle = metadata.get(status.packageName)
       const filters: readonly BundleFilter[] = ['all', (bundle?.enabled ?? status.enabled) ? 'enabled' : 'disabled', status.mode]
-      const sources = [
-        ...fields('title', bundle?.meta?.title), ...fields('identifier', name), ...aliasesFor(name),
-        ...fields('description', bundle?.meta?.description), ...fields('description', bundle?.description),
-      ]
-      // A bundle can declare several rows. Never pool terms across siblings.
-      const rows = bundle?.rows.map(row => {
-        const sources = rowFields(row)
-        return { sources, text: combine(sources) }
-      }) ?? []
-      return { name, filters, sources, text: combine(sources), rows }
+      return indexEntry(status.packageName, filters, bundle?.meta, bundle?.description, bundle?.rows)
     }),
-    ...uninstalled.map(item => {
-      const sources = [
-        ...fields('title', item.meta?.title),
-        ...fields('identifier', item.packageName),
-        ...aliasesFor(item.packageName),
-        ...fields('description', item.meta?.description),
-      ]
-      return {
-        name: item.packageName,
-        filters: ['notInstalled'] as readonly BundleFilter[],
-        sources,
-        text: combine(sources),
-        rows: [],
-      }
-    }),
+    ...uninstalled.map(item => indexEntry(item.packageName, ['notInstalled'], item.meta)),
   ]
 
   return (query: string, filter: BundleFilter) => {

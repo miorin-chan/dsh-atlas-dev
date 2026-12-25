@@ -1277,9 +1277,23 @@ interface MountedCollections {
 async function mountCollectionsPanel(
   bundleMeta: readonly Record<string, unknown>[],
   answer: (body: Record<string, unknown>) => unknown,
-  { pluginManager, overviewBundles = [], uninstall, translate = key => key, ...options }: Parameters<typeof create>[1] & {
+  {
+    pluginManager,
+    overviewBundles = [],
+    uninstalled = [],
+    workspaceDir = '',
+    surface = 'config',
+    panelProps,
+    uninstall,
+    translate = key => key,
+    ...options
+  }: Parameters<typeof create>[1] & {
     pluginManager?: Record<string, unknown>
     overviewBundles?: readonly Record<string, unknown>[]
+    uninstalled?: readonly Record<string, unknown>[]
+    workspaceDir?: string
+    surface?: 'tab' | 'config'
+    panelProps?: Record<string, unknown>
     /** Answers an uninstall request with the whole response payload, or throws to lose it. */
     uninstall?: (packageName: unknown) => Promise<Record<string, unknown>>
     translate?: (key: string, params?: Record<string, unknown>) => string
@@ -1297,14 +1311,14 @@ async function mountCollectionsPanel(
       return { status: payload.ok ? 200 : 409, async json() { return payload } } as unknown as Response
     }
     const value = path === LOCAL_DEV_ROUTE
-      ? { workspaceDir: '', workspaceDirValid: true, bundles: overviewBundles }
+      ? { workspaceDir, workspaceDirValid: workspaceDir !== '', bundles: overviewBundles, uninstalled }
       : path === COLLECTIONS_ROUTE ? await answer(body) : undefined
     if (value === undefined) throw new Error(`Unexpected request ${path} ${JSON.stringify(body)}`)
     return { status: 200, async json() { return { ok: true, value } } } as unknown as Response
   }) as unknown as typeof fetch
 
   const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } }
+  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: workspaceDir } }
   let view: ReturnType<typeof create> | undefined
   const close = () => {
     globalThis.fetch = originalFetch
@@ -1323,7 +1337,13 @@ async function mountCollectionsPanel(
       configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
       locale: {
         bind: () => translate,
-        resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
+        resolveText: (text: unknown) => (
+          typeof text === 'string'
+            ? text
+            : typeof (text as { en?: unknown } | null)?.en === 'string'
+              ? (text as { en: string }).en
+              : ''
+        ),
         register: () => () => {},
         subscribe: () => () => {},
         getSnapshot: () => 'en',
@@ -1337,9 +1357,9 @@ async function mountCollectionsPanel(
         },
       },
     })
-    const Panel = slots.get('plugins.bundle.config')!
+    const Target = slots.get(surface === 'tab' ? 'plugins.tab' : 'plugins.bundle.config')!
     await act(async () => {
-      view = create(createElement(Panel as never, { view: 'page', useRemoteAccess: () => true }), options)
+      view = create(createElement(Target as never, { view: 'page', useRemoteAccess: () => true, ...panelProps }), options)
       await new Promise(resolve => setTimeout(resolve, 10))
     })
   } catch (error) {
@@ -1463,142 +1483,87 @@ test('Not installed filter keeps All clean, searches uninstalled bundles, handle
     checkout: { status: 'invalid' as const, dir: '/repos/dsh-unbuilt', version: '0.0.1', issue: 'client.js not found' },
   }
   const installCalls: Array<{ spec: string; title: string; version: string }> = []
-  const originalFetch = globalThis.fetch
+  const install = (target: { spec: string; title: string; version: string }) => { installCalls.push(target) }
+  const translate = (key: string, params?: Record<string, unknown>) => (
+    params?.name ? `${key}:${String(params.name)}` : key
+  )
+  const emptyCollections = () => ({ available: false, collections: [], catalog: [] })
+  const countOf = (panel: ReactTestInstance, filter: string) =>
+    textContent(panel.findByProps({ 'data-atlas-dev-filter': filter }).findByProps({ className: 'dsh-atlas-dev-nav-count' }))
 
-  const mountSurface = async ({
-    surface,
-    workspaceDir,
-    uninstalled,
-    allowInstall,
-  }: {
-    surface: 'tab' | 'config'
-    workspaceDir: string
-    uninstalled: readonly (typeof readyItem | typeof invalidItem)[]
-    allowInstall: boolean
-  }) => {
-    const effects: Array<() => void> = []
-    const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-    globalThis.fetch = (async (url: unknown) => {
-      const path = String(url)
-      const value = path === LOCAL_DEV_ROUTE
-        ? { workspaceDir, workspaceDirValid: workspaceDir !== '', bundles: [], uninstalled }
-        : { available: false, collections: [], catalog: [] }
-      return { status: 200, async json() { return { ok: true, value } } } as unknown as Response
-    }) as unknown as typeof fetch
-
-    const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: workspaceDir } }
-    plugin.apply({
-      effect(installFn: () => () => void) { effects.push(installFn()) },
-      on: () => () => {},
-      get: () => undefined,
-      remote: {
-        pluginManager: { listBundles: async () => ({ ok: true, value: [] }) },
-        $on: () => () => {},
-      },
-      configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
-      locale: {
-        bind: (ns: string) => (key: string, params?: Record<string, unknown>) =>
-          ns === 'pluginManager' ? `${key}:${String(params?.name ?? '')}` : key,
-        resolveText: (text: unknown) => (typeof text === 'object' && text !== null && 'en' in text ? String((text as { en: unknown }).en) : ''),
-        register: () => () => {},
-        subscribe: () => () => {},
-        getSnapshot: () => 'en',
-      },
-      slots: {
-        inject: (_slot: string, register: () => () => void) => register(),
-        registerFactory: () => () => {},
-        register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
-          slots.set(options.name, render)
-          return () => {}
-        },
-      },
-    })
-    const Target = slots.get(surface === 'tab' ? 'plugins.tab' : 'plugins.bundle.config')!
-    let view: ReturnType<typeof create>
-    await act(async () => {
-      view = create(createElement(Target as never, {
-        view: 'page',
-        useRemoteAccess: (endpoint: string) => endpoint === 'pluginManager/installBundle' ? allowInstall : true,
-        ...(surface === 'tab'
-          ? { install: (target: { spec: string; title: string; version: string }) => { installCalls.push(target) } }
-          : {}),
-      }))
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
-    return {
-      view: view!,
-      close() {
-        act(() => view!.unmount())
-        for (const dispose of effects.reverse()) dispose()
-      },
-    }
+  // Unset workspace dir shows setup hint when opening Not installed even with zero installed bundles.
+  const unset = await mountCollectionsPanel([], emptyCollections, { surface: 'tab', translate })
+  try {
+    const panel = unset.view.root.findByProps({ 'data-atlas-dev-panel': '' })
+    assert.equal(countOf(panel, 'all'), '0')
+    assert.equal(countOf(panel, 'notInstalled'), '0')
+    await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
+    assert.ok(panel.findByProps({ 'data-atlas-dev-workspace-hint': '' }))
+    assert.equal(textContent(panel.findByProps({ className: 'dsh-atlas-dev-heading' })), 'notInstalled')
+  } finally {
+    unset.close()
   }
 
+  // Valid workspace dir with zero installed bundles lists uninstalled items, triggers native install, and checks permission denial.
+  const tab = await mountCollectionsPanel([], emptyCollections, {
+    surface: 'tab',
+    workspaceDir: '/repos',
+    uninstalled: [readyItem, invalidItem],
+    translate,
+    panelProps: { install },
+  })
   try {
-    // Unset workspace dir shows setup hint when opening Not installed even with zero installed bundles.
-    const unset = await mountSurface({ surface: 'tab', workspaceDir: '', uninstalled: [], allowInstall: true })
-    try {
-      const panel = unset.view.root.findByProps({ 'data-atlas-dev-panel': '' })
-      assert.equal(textContent(panel.findByProps({ 'data-atlas-dev-filter': 'all' }).findByProps({ className: 'dsh-atlas-dev-nav-count' })), '0')
-      assert.equal(textContent(panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).findByProps({ className: 'dsh-atlas-dev-nav-count' })), '0')
-      await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
-      assert.ok(panel.findByProps({ 'data-atlas-dev-workspace-hint': '' }))
-      assert.equal(textContent(panel.findByProps({ className: 'dsh-atlas-dev-heading' })), 'notInstalled')
-    } finally {
-      unset.close()
-    }
+    const panel = tab.view.root.findByProps({ 'data-atlas-dev-panel': '' })
+    assert.equal(countOf(panel, 'all'), '0')
+    assert.equal(countOf(panel, 'notInstalled'), '2')
+    assert.ok(!panel.findAllByProps({ 'data-atlas-dev-uninstalled': readyItem.packageName })[0])
 
-    // Valid workspace dir with zero installed bundles still lists uninstalled items and triggers native install.
-    const tab = await mountSurface({ surface: 'tab', workspaceDir: '/repos', uninstalled: [readyItem, invalidItem], allowInstall: true })
-    try {
-      const panel = tab.view.root.findByProps({ 'data-atlas-dev-panel': '' })
-      assert.equal(textContent(panel.findByProps({ 'data-atlas-dev-filter': 'all' }).findByProps({ className: 'dsh-atlas-dev-nav-count' })), '0')
-      assert.equal(textContent(panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).findByProps({ className: 'dsh-atlas-dev-nav-count' })), '2')
-      assert.ok(!panel.findAllByProps({ 'data-atlas-dev-uninstalled': readyItem.packageName })[0])
+    await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
+    const readyBtn = () => panel.findByProps({ 'data-atlas-dev-install': readyItem.packageName })
+    const invalidBtn = panel.findByProps({ 'data-atlas-dev-install': invalidItem.packageName })
+    assert.equal(readyBtn().props.disabled, false)
+    assert.equal(readyBtn().props['aria-label'], 'installActionLabel:Fresh Plugin')
+    assert.equal(textContent(readyBtn()), 'installRun')
+    assert.equal(invalidBtn.props.disabled, true)
+    assert.equal(invalidBtn.props.title, 'client.js not found')
 
-      await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
-      const readyBtn = panel.findByProps({ 'data-atlas-dev-install': readyItem.packageName })
-      const invalidBtn = panel.findByProps({ 'data-atlas-dev-install': invalidItem.packageName })
-      assert.equal(readyBtn.props.disabled, false)
-      assert.equal(invalidBtn.props.disabled, true)
-      assert.equal(invalidBtn.props.title, 'client.js not found')
+    await act(async () => readyBtn().props.onClick())
+    assert.deepEqual(installCalls, [{ spec: 'link:/repos/dsh-fresh', title: 'Fresh Plugin', version: '0.2.0' }])
 
-      await act(async () => readyBtn.props.onClick())
-      assert.deepEqual(installCalls, [{ spec: 'link:/repos/dsh-fresh', title: 'Fresh Plugin', version: '0.2.0' }])
-
-      const searchInput = panel.findByProps({ 'data-atlas-dev-search': '', role: 'search' }).findByType('input')
-      await act(async () => searchInput.props.onChange({ currentTarget: { value: 'Fresh' } }))
-      assert.equal(panel.findAllByProps({ 'data-atlas-dev-uninstalled': readyItem.packageName }).length, 1)
-      assert.equal(panel.findAllByProps({ 'data-atlas-dev-uninstalled': invalidItem.packageName }).length, 0)
-    } finally {
-      tab.close()
-    }
-
-    // Detail config slot has no tab install callback; button stays disabled with installInDevTab hint.
-    const cfg = await mountSurface({ surface: 'config', workspaceDir: '/repos', uninstalled: [readyItem], allowInstall: true })
-    try {
-      const panel = cfg.view.root.findByProps({ 'data-atlas-dev-panel': '' })
-      await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
-      const btn = panel.findByProps({ 'data-atlas-dev-install': readyItem.packageName })
-      assert.equal(btn.props.disabled, true)
-      assert.equal(btn.props.title, 'installInDevTab')
-    } finally {
-      cfg.close()
-    }
+    const searchInput = panel.findByProps({ 'data-atlas-dev-search': '', role: 'search' }).findByType('input')
+    await act(async () => searchInput.props.onChange({ currentTarget: { value: 'Fresh' } }))
+    assert.equal(panel.findAllByProps({ 'data-atlas-dev-uninstalled': readyItem.packageName }).length, 1)
+    assert.equal(panel.findAllByProps({ 'data-atlas-dev-uninstalled': invalidItem.packageName }).length, 0)
 
     // Without installBundle permission, button stays disabled with writeDenied hint.
-    const denied = await mountSurface({ surface: 'tab', workspaceDir: '/repos', uninstalled: [readyItem], allowInstall: false })
-    try {
-      const panel = denied.view.root.findByProps({ 'data-atlas-dev-panel': '' })
-      await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
-      const btn = panel.findByProps({ 'data-atlas-dev-install': readyItem.packageName })
-      assert.equal(btn.props.disabled, true)
-      assert.equal(btn.props.title, 'writeDenied')
-    } finally {
-      denied.close()
-    }
+    await act(async () => {
+      tab.view.update(createElement(tab.view.root.type as never, {
+        view: 'page',
+        useRemoteAccess: (endpoint: string) => endpoint !== 'pluginManager/installBundle',
+        install,
+      }))
+    })
+    assert.equal(readyBtn().props.disabled, true)
+    assert.equal(readyBtn().props.title, 'writeDenied')
   } finally {
-    globalThis.fetch = originalFetch
+    tab.close()
+  }
+
+  // Detail config slot has no tab install callback; button stays disabled with installInDevTab hint.
+  const cfg = await mountCollectionsPanel([], emptyCollections, {
+    surface: 'config',
+    workspaceDir: '/repos',
+    uninstalled: [readyItem],
+    translate,
+  })
+  try {
+    const panel = cfg.view.root.findByProps({ 'data-atlas-dev-panel': '' })
+    await act(async () => panel.findByProps({ 'data-atlas-dev-filter': 'notInstalled' }).props.onClick())
+    const btn = panel.findByProps({ 'data-atlas-dev-install': readyItem.packageName })
+    assert.equal(btn.props.disabled, true)
+    assert.equal(btn.props.title, 'installInDevTab')
+  } finally {
+    cfg.close()
   }
 })
 
