@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -598,4 +598,183 @@ test('refuses local -> npm before removing anything when no release supports the
   )
   assert.deepEqual(ops, [])
   assert.equal(installed.get('@miorin/dsh-demo')?.source, `link:${localDemo}`)
+})
+
+test('scans uninstalled workspace bundles passively and excludes installed, mounted, hidden, escaping and redundant carriers', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atlas-dev-scan-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const profileDir = join(root, 'profile')
+  const workspaceDir = join(root, 'workspace')
+  const outsideDir = join(root, 'outside')
+  mkdirSync(profileDir, { recursive: true })
+  mkdirSync(workspaceDir, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+
+  // 1. Valid uninstalled private bundle with locale metadata and icon.svg.
+  const privateDir = join(workspaceDir, 'dsh-new-private')
+  createBundleDir(privateDir, '@miorin/dsh-new-private', '0.1.0')
+  const privateManifest = JSON.parse(readFileSync(join(privateDir, 'package.json'), 'utf8'))
+  privateManifest.private = true
+  privateManifest.icon = './icon.svg'
+  privateManifest.description = 'Fallback English description'
+  writeFileSync(join(privateDir, 'package.json'), JSON.stringify(privateManifest, null, 2))
+  writeFileSync(join(privateDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+  mkdirSync(join(privateDir, 'locale'), { recursive: true })
+  writeFileSync(join(privateDir, 'locale', 'zh.json'), JSON.stringify({
+    meta: { title: '新私有插件', description: '用于测试未安装扫描' },
+  }))
+  writeFileSync(join(privateDir, 'locale', 'en.json'), JSON.stringify({
+    meta: { title: 'New Private Plugin', description: 'Tests uninstalled scanning' },
+  }))
+
+  // 2. Valid uninstalled bundle without locale dir (uses manifest description fallback).
+  const plainDir = join(workspaceDir, 'dsh-plain-desc')
+  createBundleDir(plainDir, '@miorin/dsh-plain-desc', '0.2.3')
+  const plainManifest = JSON.parse(readFileSync(join(plainDir, 'package.json'), 'utf8'))
+  plainManifest.description = 'Plain manifest summary'
+  writeFileSync(join(plainDir, 'package.json'), JSON.stringify(plainManifest, null, 2))
+
+  // 3. Invalid uninstalled bundle missing built client.js.
+  const brokenDir = join(workspaceDir, 'dsh-unbuilt')
+  createBundleDir(brokenDir, '@miorin/dsh-unbuilt', '0.0.1')
+  rmSync(join(brokenDir, 'client.js'))
+
+  // 4. Already installed local & npm bundles, disabled bundle, self, and official bundle.
+  createBundleDir(join(workspaceDir, 'dsh-installed-local'), '@miorin/dsh-installed-local', '0.1.0')
+  createBundleDir(join(workspaceDir, 'dsh-installed-npm'), '@miorin/dsh-installed-npm', '0.1.0')
+  createBundleDir(join(workspaceDir, 'dsh-disabled'), '@miorin/dsh-disabled', '0.1.0')
+  createBundleDir(join(workspaceDir, 'dsh-atlas-dev'), PACKAGE, '0.1.3')
+  createBundleDir(join(workspaceDir, 'dsh-base'), '@deepseek-ai/dsh-base', '0.4.0-alpha.1')
+
+  // 5. Component mounted via another installed bundle's rows.
+  createBundleDir(join(workspaceDir, 'dsh-mounted-member'), '@miorin/dsh-mounted-member', '0.1.0')
+
+  // 6. Pure meta carrier whose dependencies are all installed (excluded) vs partially installed (included).
+  const satisfiedCarrier = join(workspaceDir, 'dsh-carrier-full')
+  mkdirSync(satisfiedCarrier, { recursive: true })
+  writeFileSync(join(satisfiedCarrier, 'cordis.patch.yml'), '- insert: []\n')
+  writeFileSync(join(satisfiedCarrier, 'package.json'), JSON.stringify({
+    name: '@miorin/dsh-carrier-full',
+    version: '0.1.0',
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+    dependencies: {
+      '@miorin/dsh-installed-local': '^0.1.0',
+      '@miorin/dsh-mounted-member': '^0.1.0',
+    },
+  }))
+  const partialCarrier = join(workspaceDir, 'dsh-carrier-partial')
+  mkdirSync(partialCarrier, { recursive: true })
+  writeFileSync(join(partialCarrier, 'cordis.patch.yml'), '- insert: []\n')
+  writeFileSync(join(partialCarrier, 'package.json'), JSON.stringify({
+    name: '@miorin/dsh-carrier-partial',
+    version: '0.1.0',
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+    dependencies: {
+      '@miorin/dsh-installed-local': '^0.1.0',
+      '@miorin/dsh-new-private': '^0.1.0',
+    },
+  }))
+
+  // 7. Noise directories: dot dir, non-bundle package, malformed package.json, escaping symlink.
+  createBundleDir(join(workspaceDir, '.hidden-plugin'), '@miorin/dsh-hidden-dir', '0.1.0')
+  const nonBundle = join(workspaceDir, 'plain-npm-lib')
+  mkdirSync(nonBundle, { recursive: true })
+  writeFileSync(join(nonBundle, 'package.json'), JSON.stringify({ name: '@miorin/plain-lib', version: '1.0.0' }))
+  const malformed = join(workspaceDir, 'broken-json')
+  mkdirSync(malformed, { recursive: true })
+  writeFileSync(join(malformed, 'package.json'), '{not-json')
+  const escaped = join(outsideDir, 'dsh-escaped')
+  createBundleDir(escaped, '@miorin/dsh-escaped', '0.1.0')
+  symlinkSync(escaped, join(workspaceDir, 'dsh-escaped'))
+
+  // 8. Duplicate package name: canonical directory name wins over alias directory name.
+  const aliasDir = join(workspaceDir, 'aaa-alias-plain')
+  createBundleDir(aliasDir, '@miorin/dsh-plain-desc', '0.9.9')
+
+  const { manager, installed } = createMemoryManager(profileDir, new Map())
+  installed.set(PACKAGE, {
+    name: PACKAGE, version: '0.1.3', source: `link:${workspaceDir}/dsh-atlas-dev`, enabled: true, official: false, removable: true,
+  })
+  installed.set('@miorin/dsh-installed-local', {
+    name: '@miorin/dsh-installed-local', version: '0.1.0', source: `link:${workspaceDir}/dsh-installed-local`, enabled: true, official: false, removable: true,
+  })
+  installed.set('@miorin/dsh-installed-npm', {
+    name: '@miorin/dsh-installed-npm', version: '0.1.0', source: '@miorin/dsh-installed-npm@0.1.0', enabled: true, official: false, removable: true, update: 'registry',
+  })
+  installed.set('@miorin/dsh-disabled', {
+    name: '@miorin/dsh-disabled', version: '0.1.0', source: `link:${workspaceDir}/dsh-disabled`, enabled: false, official: false, removable: true,
+  })
+  const baseListBundles = manager.listBundles.bind(manager)
+  const scanManager: PluginManagerLike = {
+    ...manager,
+    async listBundles() {
+      return [
+        ...(await baseListBundles()),
+        {
+          name: '@deepseek-ai/dsh-base',
+          official: true,
+          availability: 'installation',
+          version: '0.4.0-alpha.1',
+          enabled: true,
+          installed: false,
+          optional: false,
+          removable: false,
+          rows: [],
+          overrides: [],
+        },
+        {
+          name: '@miorin/dsh-carrier-existing',
+          official: false,
+          availability: 'profile',
+          version: '0.1.0',
+          enabled: true,
+          installed: true,
+          source: 'link:/elsewhere',
+          optional: false,
+          removable: true,
+          rows: [{ rowId: 'member', moduleName: '@miorin/dsh-mounted-member/sub' }],
+          overrides: [],
+        },
+      ]
+    },
+  }
+
+  let currentWorkspace = ''
+  const service = new LocalDevService({
+    manager: scanManager,
+    profileDir,
+    getWorkspaceDir: () => currentWorkspace,
+  })
+
+  // Empty or invalid workspace directory yields empty uninstalled list.
+  assert.deepEqual((await service.overview()).uninstalled, [])
+  currentWorkspace = join(root, 'does-not-exist')
+  assert.deepEqual((await service.overview()).uninstalled, [])
+
+  currentWorkspace = workspaceDir
+  const ov = await service.overview()
+  const uninstalled = ov.uninstalled ?? []
+  assert.deepEqual(
+    uninstalled.map(item => item.packageName),
+    ['@miorin/dsh-carrier-partial', '@miorin/dsh-new-private', '@miorin/dsh-plain-desc', '@miorin/dsh-unbuilt'],
+  )
+
+  const priv = uninstalled.find(item => item.packageName === '@miorin/dsh-new-private')!
+  assert.deepEqual(priv.checkout, { status: 'ready', dir: privateDir, version: '0.1.0' })
+  assert.deepEqual(priv.meta?.title, { zh: '新私有插件', en: 'New Private Plugin' })
+  assert.deepEqual(priv.meta?.description, { zh: '用于测试未安装扫描', en: 'Tests uninstalled scanning' })
+  assert.ok(priv.meta?.icon?.startsWith('data:image/svg+xml;base64,'))
+
+  const plain = uninstalled.find(item => item.packageName === '@miorin/dsh-plain-desc')!
+  assert.deepEqual(plain.checkout, { status: 'ready', dir: plainDir, version: '0.2.3' })
+  assert.equal(plain.meta?.description, 'Plain manifest summary')
+
+  const unbuilt = uninstalled.find(item => item.packageName === '@miorin/dsh-unbuilt')!
+  assert.equal(unbuilt.checkout.status, 'invalid')
+  if (unbuilt.checkout.status === 'invalid') {
+    assert.equal(unbuilt.checkout.dir, brokenDir)
+    assert.equal(unbuilt.checkout.version, '0.0.1')
+    assert.match(unbuilt.checkout.issue, /client\.js|not found/i)
+  }
 })

@@ -28,6 +28,7 @@ import {
   type LocalDevErrorCode,
   type LocalDevOverview,
   type LocalDevRequest,
+  type UninstalledWorkspaceBundle,
 } from '../lib/local-dev-types.js'
 import { describeMatch, type Match } from '../lib/search-match.js'
 import { BundleSearchField, useBundleSearch } from './bundle-search.js'
@@ -71,7 +72,7 @@ type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get
   configForms: Context['configForms']
 }
 type ConfigProps = Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess' | 'view'>
-type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage'>>
+type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage' | 'install'>>
 type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps & {
   /** Present on the tab, which owns the whole page. The package details bring a heading of their own. */
   readonly visit?: Visit
@@ -83,7 +84,14 @@ type Place =
   | { readonly kind: 'workspace' }
 /** Opening native details unmounts the tab. Keep its place for the way back. */
 interface Visit { place: Place; query: string }
-const FILTER_LABELS = { all: 'all', enabled: 'enabled', disabled: 'disabled', local: 'localSourceTag', npm: 'sourceNpm' } as const satisfies Record<BundleFilter, DevLabelKey>
+const FILTER_LABELS = {
+  all: 'all',
+  enabled: 'enabled',
+  disabled: 'disabled',
+  notInstalled: 'notInstalled',
+  local: 'localSourceTag',
+  npm: 'sourceNpm',
+} as const satisfies Record<BundleFilter, DevLabelKey>
 const HOME: Place = { kind: 'bundles', filter: 'all' }
 type DetailSwitchSlotProps = PluginDetailProps & Pick<PropsRuntime<typeof DETAIL_ACTION_SLOT>, 'useRemoteAccess'>
 type DevPanelLocale = PropsLocale<typeof NS>['t']
@@ -292,7 +300,87 @@ export function apply(ctx: ClientContext): void {
     )
   }
 
-  function DevPanelContent({ useRemoteAccess, openPackage, visit }: PanelProps) {
+  function UninstalledBundleRow({
+    item,
+    hit,
+    reasonLabel,
+    busy,
+    canInstall,
+    install,
+  }: {
+    readonly item: UninstalledWorkspaceBundle
+    readonly hit?: Match
+    readonly reasonLabel: ReasonLabel
+    readonly busy: boolean
+    readonly canInstall: boolean
+    readonly install?: PluginTabProps['install']
+  }) {
+    const title = (item.meta?.title ? resolveText(item.meta.title) : '') || item.packageName
+    const match = hit && describeMatch(hit, title)
+    const disabledReason = !canInstall
+      ? t('writeDenied')
+      : item.checkout.status === 'invalid'
+        ? item.checkout.issue
+        : !install
+          ? t('installInDevTab')
+          : undefined
+    const subtitle = title !== item.packageName
+      ? (item.checkout.version ? `${item.packageName} · ${item.checkout.version}` : item.packageName)
+      : item.checkout.version
+
+    return (
+      <li
+        className="dsh-atlas-dev-row"
+        data-atlas-dev-uninstalled={item.packageName}
+        data-search-hit={hit ? '' : undefined}
+      >
+        <div className="dsh-atlas-dev-row-main">
+          <BundleRowIcon
+            src={item.meta?.icon || undefined}
+            size={24}
+          />
+          <div className="dsh-atlas-dev-copy">
+            <div className="dsh-atlas-dev-label">
+              <span>{marked(title, match?.title)}</span>
+            </div>
+            {match && <MatchReasons reasons={match.reasons} label={reasonLabel} />}
+            {subtitle && (
+              <p className="dsh-atlas-dev-status"><bdi dir="ltr">{subtitle}</bdi></p>
+            )}
+            {item.checkout.status === 'invalid' && (
+              <p className="dsh-atlas-dev-status" data-error="" title={item.checkout.issue}>
+                {t('localDevError_invalid-checkout')}
+              </p>
+            )}
+          </div>
+          <div className="dsh-atlas-dev-control">
+            <Button
+              variant="outline"
+              size="sm"
+              data-atlas-dev-install={item.packageName}
+              aria-label={managerText('installActionLabel', { name: title })}
+              disabled={busy || disabledReason !== undefined}
+              title={disabledReason}
+              onClick={() => {
+                if (install && item.checkout.status === 'ready') {
+                  install({
+                    spec: `link:${item.checkout.dir}`,
+                    title,
+                    version: item.checkout.version,
+                  })
+                }
+              }}
+            >
+              {managerText('installRun')}
+            </Button>
+          </div>
+        </div>
+      </li>
+    )
+  }
+
+  function DevPanelContent({ useRemoteAccess, openPackage, install, visit }: PanelProps) {
+    const canInstall = useRemoteAccess('pluginManager/installBundle')
     const canSwitch = useCanSwitch(useRemoteAccess)
     const canRemove = useRemoteAccess('pluginManager/removeBundle')
     const canListPlugins = useRemoteAccess('pluginManager/listPlugins')
@@ -426,7 +514,13 @@ export function apply(ctx: ClientContext): void {
       return info?.meta?.title ? resolveText(info.meta.title) : packageName
     }
     const filter = place.kind === 'bundles' ? place.filter : 'all'
-    const { result, visible, count } = useBundleSearch(overview?.bundles, bundleMeta, query, filter)
+    const { result, visible, visibleUninstalled, count } = useBundleSearch(
+      overview?.bundles,
+      overview?.uninstalled,
+      bundleMeta,
+      query,
+      filter,
+    )
     const reasonLabel = useReasonLabel(localeSnapshot().active, t)
     const savedDir = settings.value?.localWorkspaceDir?.trim() ?? ''
     const dirIssue = overview?.workspaceDirIssue
@@ -522,7 +616,7 @@ export function apply(ctx: ClientContext): void {
             onClear={() => diagnostics.acknowledgeAll()}
           />
         )}
-        {settings.status === 'ready' && overview !== undefined && (dirIssue || (!savedDir && count('npm') > 0)) && (
+        {settings.status === 'ready' && overview !== undefined && (dirIssue || (!savedDir && (filter === 'notInstalled' || count('npm') > 0))) && (
           <div className="dsh-atlas-dev-hint" data-atlas-dev-workspace-hint="">
             <span>{dirIssue ?? t('workspaceUnset')}</span>
             <Button variant="outline" size="sm" onClick={() => go({ kind: 'workspace' })}>{t('workspaceSetup')}</Button>
@@ -555,6 +649,24 @@ export function apply(ctx: ClientContext): void {
               {t('retry')}
             </Button>
           </div>
+        ) : filter === 'notInstalled' ? (
+          !visibleUninstalled.length && !query.trim() ? (
+            <p className="dsh-atlas-dev-status">{t('emptyFilter')}</p>
+          ) : (
+            <ul className="dsh-atlas-dev-list" data-atlas-dev-bundles="" aria-labelledby={listId}>
+              {visibleUninstalled.map(item => (
+                <UninstalledBundleRow
+                  key={item.packageName}
+                  item={item}
+                  hit={query.trim() ? result?.get(item.packageName) : undefined}
+                  reasonLabel={reasonLabel}
+                  busy={busy}
+                  canInstall={canInstall}
+                  install={install}
+                />
+              ))}
+            </ul>
+          )
         ) : !overview?.bundles.length ? (
           <p className="dsh-atlas-dev-status">{t('emptyBundles')}</p>
         ) : !visible.length && !query.trim() ? (
@@ -607,7 +719,7 @@ export function apply(ctx: ClientContext): void {
           <BundleSearchField query={query} change={search} t={t} />
           <div className="dsh-atlas-dev-rail-list">
             <section className="dsh-atlas-dev-nav-group" aria-labelledby={`${listId}-filters`}>
-              <div className="dsh-atlas-dev-nav-head"><h4 id={`${listId}-filters`}>{t('installedBundles')}</h4></div>
+              <div className="dsh-atlas-dev-nav-head"><h4 id={`${listId}-filters`}>{t('pluginBundles')}</h4></div>
               <ul className="dsh-atlas-dev-nav-list">
                 {BUNDLE_FILTERS.map(id => (
                   <li key={id} className="dsh-atlas-dev-nav-row">
@@ -655,14 +767,14 @@ export function apply(ctx: ClientContext): void {
     )
   }
 
-  function DevPanel({ useRemoteAccess, openPackage, visit }: PanelProps) {
+  function DevPanel({ useRemoteAccess, openPackage, install, visit }: PanelProps) {
     useSyncExternalStore(subscribeLocale, localeSnapshot)
     const canList = useRemoteAccess('pluginManager/listBundles')
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="" data-page={visit ? '' : undefined}>
         <style>{PANEL_CSS + PLUGIN_SWITCH_CSS + HELD_FOCUS_CSS}</style>
         {canList
-          ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} visit={visit} />
+          ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} install={install} visit={visit} />
           : <div className="dsh-atlas-dev-pane">
             {visit && <h2 className="dsh-atlas-dev-title">{t('devBundleTitle')}</h2>}
             <p className="dsh-atlas-dev-status">{t('readDenied')}</p>
@@ -672,8 +784,8 @@ export function apply(ctx: ClientContext): void {
   }
 
   const visit: Visit = { place: HOME, query: '' }
-  function DevTab({ useRemoteAccess, openPackage }: Pick<PluginTabProps, 'openPackage'> & Pick<ConfigProps, 'useRemoteAccess'>) {
-    return <DevPanel useRemoteAccess={useRemoteAccess} openPackage={openPackage} visit={visit} />
+  function DevTab({ useRemoteAccess, openPackage, install }: Pick<PluginTabProps, 'openPackage' | 'install'> & Pick<ConfigProps, 'useRemoteAccess'>) {
+    return <DevPanel useRemoteAccess={useRemoteAccess} openPackage={openPackage} install={install} visit={visit} />
   }
 
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)

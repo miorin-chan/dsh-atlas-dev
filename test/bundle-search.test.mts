@@ -16,8 +16,18 @@ const standalone = {
   rows: [{ rowId: 'first', moduleName: `${solo}/a` }, { rowId: 'second', moduleName: `${solo}/b` }],
 }
 const statuses = [{ packageName: kit, enabled: true, mode: 'local' }, { packageName: solo, enabled: false, mode: 'npm' }]
-const search = createBundleSearch(statuses,
-  new Map([catalog, standalone, { name: 'other', rows: [] }].map(bundle => [bundle.name, bundle])))
+const uninstalled = [
+  {
+    packageName: '@miorin/dsh-file-based-context-continuation',
+    meta: { title: { en: 'Context Continuation', zh: '文件化上下文接续' }, description: { zh: '把工作记录写进指定目录' } },
+    checkout: { status: 'ready' as const, dir: '/repos/dsh-file-based-context-continuation', version: '0.1.0' },
+  },
+]
+const search = createBundleSearch(
+  statuses,
+  new Map([catalog, standalone, { name: 'other', rows: [] }].map(bundle => [bundle.name, bundle])),
+  uninstalled,
+)
 
 test('searches the overview across translations, feature aliases, identifiers and components', () => {
   assert.equal(search('  \n　', 'all'), undefined)
@@ -37,11 +47,21 @@ test('searches the overview across translations, feature aliases, identifiers an
 })
 
 test('combines one filter with every keyword and prefers the live state over the overview', () => {
-  assert.deepEqual(BUNDLE_FILTERS, ['all', 'enabled', 'disabled', 'local', 'npm'])
+  assert.deepEqual(BUNDLE_FILTERS, ['all', 'enabled', 'disabled', 'notInstalled', 'local', 'npm'])
   assert.deepEqual([...search('', 'enabled')!.keys()], [kit])
   assert.deepEqual([...search('', 'disabled')!.keys()], [solo])
+  assert.deepEqual([...search('', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
   assert.deepEqual([...search('', 'local')!.keys()], [kit])
   assert.deepEqual([...search('', 'npm')!.keys()], [solo])
+  assert.equal(search('Context Continuation', 'all')!.size, 0)
+  assert.equal(search('Context Continuation', 'enabled')!.size, 0)
+  assert.equal(search('Context Continuation', 'disabled')!.size, 0)
+  assert.equal(search('Context Continuation', 'local')!.size, 0)
+  assert.equal(search('Context Continuation', 'npm')!.size, 0)
+  assert.deepEqual([...search('上下文接续', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
+  assert.deepEqual([...search('工作记录', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
+  assert.deepEqual([...search('dsh-file-based-context-continuation', 'notInstalled')!.keys()], ['@miorin/dsh-file-based-context-continuation'])
+  assert.equal(search('history', 'notInstalled')!.size, 0)
   assert.equal(search('history', 'disabled')!.size, 0)
   assert.equal(search('history', 'npm')!.size, 0)
   const off = createBundleSearch(statuses, new Map([[kit, { ...catalog, enabled: false }]]))

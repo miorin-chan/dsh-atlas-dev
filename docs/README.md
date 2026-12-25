@@ -73,12 +73,18 @@ DSH 没有为插件页签提供整页布局的接口，因此[样式](../src/cli
 
 左栏顶部是[搜索框](../src/client/bundle-search.tsx)，下面是筛选项和各自的插件包数，数量不随搜索词变化。
 [搜索索引](../src/lib/bundle-search.ts)以来源总览的插件包为准，用现有 `listBundles` 的结果补充标题、描述和包内组件。
+未安装项由宿主 `scanWorkspaceBundles()` 被动读取 `localWorkspaceDir` 下的 `package.json`、`locale/*.json` 与图标文件，
+排除已安装、被组合包 `rows` 挂载的子包、`HIDDEN_BUNDLES`、自身 `@miorin/dsh-atlas-dev`、
+所有子依赖已装齐的纯组合包装包及逃逸符号链接；缺少构建产物的目录标记为 `checkout.status === 'invalid'` 并禁用安装。
 输入关键词和点选筛选条件都在客户端完成，不额外读取清单。
 
 - [匹配逻辑](../src/lib/search-match.ts)和[高亮与命中依据](../src/client/search-evidence.tsx) 沿用工作区
   `tools/dsh-plugin-ts` 的模块页模板，随开发插件独立打包。
-- 筛选项由 `BUNDLE_FILTERS` 列出。
-  「已启用」「已停用」看整包开关，「本地」「npm」看来源总览的 `mode`。
+- 筛选项由 `BUNDLE_FILTERS` 列出（`all`、`enabled`、`disabled`、`notInstalled`、`local`、`npm`）。
+  「全部」只含已安装包；「已启用」「已停用」看整包开关；
+  「本地」「npm」看来源总览的 `mode`；「未安装」只含工作区扫描结果，不计入「全部」，
+  在「开发」页签内直接把就绪目录的 `link:<目录>` 交给宿主 `PluginTabProps['install']`。
+  在详情页配置槽下因缺少 `install` 回调，安装按钮保持禁用并提示前往「开发」页签安装。
 - 包自身的文字匹配不全时，其余关键词须落在同一个组件行，避免把两个组件的词拼成一次命中。
   命中组件时在包名下方显示命中依据。
 
@@ -220,6 +226,21 @@ npm run check
 开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。
 
 ## 验证记录
+
+### 2026-12-25 扫描未安装本地插件与「未安装」栏目
+
+DSH `0.4.0-alpha.1` 下通过 46 项自动化测试、类型检查、产物检查、
+静态 `inject` / 模板 / 骨架 / 署名检查与打包预检（`35` 个文件）。
+
+在浅色一次性 Web profile 中把 `localWorkspaceDir` 指向含已装插件、已构建未装插件与缺 `client.js` 未装插件的临时目录，
+验证「开发」页签：
+
+- 左栏「插件包」显示 `全部 1`、`已启用 1`、`已停用 0`、`未安装 2`、`本地 1`、`npm 0`；未安装项不出现在「全部」中。
+- 点选「未安装」显示图标、中文标题、包名与版本；缺构建产物的目录标红提示并禁用「安装」按钮。
+- 点击「安装」打开 DSH 原生安装对话框，显示 `link:<realpath>` 并完成安装；点击「立即启用」后「未安装」变为 `1`，
+  「全部」「已启用」「本地」均变为 `2`，profile `package.json` 写入精确 `link:` 依赖。
+- 390px 与 320px 窄屏无横向溢出，控制台、未捕获异常与日志错误均为零。
+- 已用 `dsh-plugin-shots` 刷新 `docs/assets/screenshots/main-light.png` 与 `main-dark.png`。
 
 ### 2026-12-24 两栏布局
 

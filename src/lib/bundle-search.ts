@@ -1,9 +1,9 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
-import type { BundleLocalDevStatus } from './local-dev-types.js'
+import type { BundleLocalDevStatus, UninstalledWorkspaceBundle } from './local-dev-types.js'
 import { aliasesFor, combine, fields, matchParts, searchTerms, type Match } from './search-match.js'
 
-/** Ways to narrow the installed bundles. Each bundle is either on or off, and comes from either source. */
-export const BUNDLE_FILTERS = ['all', 'enabled', 'disabled', 'local', 'npm'] as const
+/** Ways to narrow the plugin bundle lists. Installed bundles stay in `all`, while workspace-only bundles appear in `notInstalled`. */
+export const BUNDLE_FILTERS = ['all', 'enabled', 'disabled', 'notInstalled', 'local', 'npm'] as const
 export type BundleFilter = typeof BUNDLE_FILTERS[number]
 
 function rowFields(row: BundleInfo['rows'][number]) {
@@ -15,23 +15,42 @@ function rowFields(row: BundleInfo['rows'][number]) {
 
 /** The overview determines order and source controls. Manager metadata only enriches those entries. */
 export function createBundleSearch(
-  bundles: readonly BundleLocalDevStatus[], metadata: ReadonlyMap<string, BundleInfo>,
+  bundles: readonly BundleLocalDevStatus[],
+  metadata: ReadonlyMap<string, BundleInfo>,
+  uninstalled: readonly UninstalledWorkspaceBundle[] = [],
 ) {
-  const index = bundles.map(status => {
-    const name = status.packageName
-    const bundle = metadata.get(name)
-    const filters: readonly BundleFilter[] = ['all', (bundle?.enabled ?? status.enabled) ? 'enabled' : 'disabled', status.mode]
-    const sources = [
-      ...fields('title', bundle?.meta?.title), ...fields('identifier', name), ...aliasesFor(name),
-      ...fields('description', bundle?.meta?.description), ...fields('description', bundle?.description),
-    ]
-    // A bundle can declare several rows. Never pool terms across siblings.
-    const rows = bundle?.rows.map(row => {
-      const sources = rowFields(row)
-      return { sources, text: combine(sources) }
-    }) ?? []
-    return { name, filters, sources, text: combine(sources), rows }
-  })
+  const index = [
+    ...bundles.map(status => {
+      const name = status.packageName
+      const bundle = metadata.get(name)
+      const filters: readonly BundleFilter[] = ['all', (bundle?.enabled ?? status.enabled) ? 'enabled' : 'disabled', status.mode]
+      const sources = [
+        ...fields('title', bundle?.meta?.title), ...fields('identifier', name), ...aliasesFor(name),
+        ...fields('description', bundle?.meta?.description), ...fields('description', bundle?.description),
+      ]
+      // A bundle can declare several rows. Never pool terms across siblings.
+      const rows = bundle?.rows.map(row => {
+        const sources = rowFields(row)
+        return { sources, text: combine(sources) }
+      }) ?? []
+      return { name, filters, sources, text: combine(sources), rows }
+    }),
+    ...uninstalled.map(item => {
+      const sources = [
+        ...fields('title', item.meta?.title),
+        ...fields('identifier', item.packageName),
+        ...aliasesFor(item.packageName),
+        ...fields('description', item.meta?.description),
+      ]
+      return {
+        name: item.packageName,
+        filters: ['notInstalled'] as readonly BundleFilter[],
+        sources,
+        text: combine(sources),
+        rows: [],
+      }
+    }),
+  ]
 
   return (query: string, filter: BundleFilter) => {
     const terms = searchTerms(query)

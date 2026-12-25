@@ -141,6 +141,7 @@ export function createPluginCatalog(input: PluginCatalogInput = {}): PluginCatal
   }
 
   for (const status of input.statuses?.values() ?? []) {
+    if (!status.installed) continue
     const bundleName = normalizeCandidateBase(status.packageName)
     if (bundleName === undefined) continue
     installedBundles.add(bundleName)

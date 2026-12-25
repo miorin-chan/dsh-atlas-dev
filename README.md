@@ -23,7 +23,10 @@ A bundle has one source, even when it contains several components.
 
 Use the search box to find installed bundles by name, feature, package or ID.
 The name or ID of a component also finds the bundle that contains it.
-Choose **Enabled**, **Disabled**, **Local** or **npm** to narrow the results.
+Choose **Enabled**, **Disabled**, **Not installed**, **Local** or **npm** to narrow the results.
+**Not installed** scans the workspace plugins directory for DSH bundles not yet in the current profile,
+leaving **All** strictly for installed bundles.
+Click **Install** on a row in the **Dev** tab to run the native DSH install dialog with the local directory link.
 Press **Esc** in the search box to clear the text.
 Choose **All** with an empty query to restore the full list.
 

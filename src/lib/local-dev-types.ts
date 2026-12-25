@@ -47,11 +47,24 @@ export interface BundleLocalDevStatus {
   readonly restartRequired?: boolean
 }
 
+export type WorkspaceBundleMeta = NonNullable<BundleInfo['meta']>
+
+export type UninstalledCheckout =
+  | { readonly status: 'ready'; readonly dir: string; readonly version: string }
+  | { readonly status: 'invalid'; readonly dir: string; readonly version?: string; readonly issue: string }
+
+export interface UninstalledWorkspaceBundle {
+  readonly packageName: string
+  readonly meta?: WorkspaceBundleMeta
+  readonly checkout: UninstalledCheckout
+}
+
 export interface LocalDevOverview {
   readonly workspaceDir: string
   readonly workspaceDirValid: boolean
   readonly workspaceDirIssue?: string
   readonly bundles: readonly BundleLocalDevStatus[]
+  readonly uninstalled?: readonly UninstalledWorkspaceBundle[]
 }
 
 /** Only a disabled third-party bundle can be uninstalled here. Any source qualifies, including ones that cannot switch. */

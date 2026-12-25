@@ -5,9 +5,11 @@ import {
   inspectSiblingCheckout,
   readCheckedBundle,
   resolveBundleRootFromInfo,
+  scanWorkspaceBundles,
   validateWorkspaceDir,
   type CheckedBundle,
 } from './bundle-inspector.js'
+import { HIDDEN_BUNDLES } from './collection-visibility.js'
 import {
   LocalDevError,
   NPM_REGISTRY,
@@ -18,6 +20,7 @@ import {
   type LocalDevOverview,
   type LocalDevRequest,
   type SourceMode,
+  type UninstalledWorkspaceBundle,
   type UnmanageableReason,
 } from './local-dev-types.js'
 import {
@@ -86,6 +89,11 @@ function changeDiagnostic(result: ChangeResult): string {
   return result.error?.diagnostic ?? result.warnings?.join('\n') ?? result.application
 }
 
+function packageNameOfSpecifier(specifier: string): string {
+  const parts = specifier.split('/')
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+}
+
 function compareOverviewBundles(a: BundleLocalDevStatus, b: BundleLocalDevStatus): number {
   if (a.packageName === b.packageName) return 0
   return a.packageName < b.packageName ? -1 : 1
@@ -124,18 +132,44 @@ export class LocalDevService {
     }
 
     const installedBundles = await this.options.manager.listBundles()
+    const installedPackageNames = new Set<string>([PACKAGE])
     const bundles: BundleLocalDevStatus[] = []
     for (const bundle of installedBundles) {
+      if (bundle.installed || bundle.availability === 'installation') {
+        installedPackageNames.add(bundle.name)
+        for (const row of bundle.rows ?? []) {
+          const memberPackage = packageNameOfSpecifier(row.moduleName)
+          if (memberPackage !== '') installedPackageNames.add(memberPackage)
+        }
+      }
       if (!bundle.installed || bundle.official || bundle.name === PACKAGE) continue
       bundles.push(await this.computeStatus(bundle.name, bundle, realWorkspaceDir))
     }
     bundles.sort(compareOverviewBundles)
+
+    let uninstalled: UninstalledWorkspaceBundle[] = []
+    if (realWorkspaceDir !== undefined) {
+      const scanned = await scanWorkspaceBundles(realWorkspaceDir)
+      uninstalled = scanned
+        .filter(item => {
+          if (item.packageName === PACKAGE || HIDDEN_BUNDLES.has(item.packageName)) return false
+          if (installedPackageNames.has(item.packageName)) return false
+          if (item.pureMetaCarrier && item.dependencies.every(dep => installedPackageNames.has(dep))) return false
+          return true
+        })
+        .map(({ packageName, meta, checkout }) => ({
+          packageName,
+          ...(meta !== undefined ? { meta } : {}),
+          checkout,
+        }))
+    }
 
     return {
       workspaceDir,
       workspaceDirValid: realWorkspaceDir !== undefined,
       ...(workspaceDirIssue !== undefined ? { workspaceDirIssue } : {}),
       bundles,
+      uninstalled,
     }
   }
 
