@@ -223,7 +223,7 @@ npm run check
 从工作区根目录运行 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-atlas-dev`。
 跨插件页签回归运行 `node tools/dsh-web-drive/verify-plugin-tabs.mts`，所需插件见工作区的 Web 驱动说明。
 集合逻辑的测试在 `test/collection-service.test.mts`、`test/collection-host.test.mts` 与 `test/client.test.mts`。
-开发约定见 [AGENTS.md](../AGENTS.md) 与 [AGENTS.local.md](../AGENTS.local.md)。
+开发约定见 [AGENTS.md](../AGENTS.md)。
 
 ## 验证记录
 
