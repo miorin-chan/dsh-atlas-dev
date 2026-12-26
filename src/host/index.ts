@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 // Bundled from @deepseek-ai/schemastery 3.19.0, src/index.ts (object, string).
 import Schema from '@deepseek-ai/schemastery'
+import { jsonResponse, readJsonObjectBody, registerFetchRoutes, type JsonBodyFailure } from '@miorin/dsh-http-bridge/host'
 import { openCollectionStore } from '../lib/collection-store.js'
 import { CollectionService } from '../lib/collection-service.js'
 import {
@@ -36,12 +37,15 @@ export const Config = Schema.object({
 
 type Configuration = ReturnType<typeof Config>
 
-const reply = (value: unknown, status = 200) => Response.json(value, {
-  status,
-  headers: { 'Cache-Control': 'no-store' },
-})
-
 const COLLECTIONS_BODY_LIMIT = 256 * 1024
+
+function formatInvalidRequest(failure: JsonBodyFailure): Response {
+  return jsonResponse({
+    ok: false,
+    error: 'invalid-request',
+    ...(failure.status === 400 ? { detail: failure.message } : {}),
+  }, failure.status)
+}
 
 function warn(ctx: Context, message: string): void {
   const logger = (ctx as unknown as { logger?: { warn?: (text: string) => void } }).logger
@@ -102,123 +106,108 @@ export function apply(ctx: Context, config: Configuration): void {
       gate,
     })
 
-    scope.effect(() => scope.connection.fetch.register({
-      path: LOCAL_DEV_ROUTE,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-          return reply({ ok: false, error: 'invalid-request' }, 415)
-        }
-        const body = await request.text()
-        if (Buffer.byteLength(body) > 8192) {
-          return reply({ ok: false, error: 'invalid-request' }, 413)
-        }
-        try {
-          let raw: unknown
+    registerFetchRoutes(scope, [
+      {
+        path: LOCAL_DEV_ROUTE,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        async handle(request) {
+          const body = await readJsonObjectBody(request, {
+            maxBytes: 8192,
+            formatError: formatInvalidRequest,
+          })
+          if (!body.ok) return body.response
           try {
-            raw = JSON.parse(body)
-          } catch {
-            throw new LocalDevError('invalid-request', 'Invalid JSON body')
-          }
-          const parsed = parseLocalDevRequest(raw)
-          const value = await service.handle(parsed)
-          return reply({ ok: true, value })
-        } catch (error) {
-          if (error instanceof LocalDevError) {
-            const status = error.code === 'invalid-request' ? 400
-              : error.code === 'forbidden' ? 403
-              : 409
-            return reply({ ok: false, error: error.code, detail: error.detail }, status)
-          }
-          return reply({
-            ok: false,
-            error: 'switch-failed',
-            detail: error instanceof Error ? error.message : String(error),
-          }, 500)
-        }
-      },
-    }), `${LOCAL_DEV_ROUTE}: browser operation`)
-
-    scope.effect(() => scope.connection.fetch.register({
-      path: COLLECTIONS_ROUTE,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request) {
-        if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-          return reply({ ok: false, error: 'invalid-request' }, 415)
-        }
-        const body = await request.text()
-        if (Buffer.byteLength(body) > COLLECTIONS_BODY_LIMIT) {
-          return reply({ ok: false, error: 'invalid-request' }, 413)
-        }
-        let parsed: CollectionsRequest
-        try {
-          let raw: unknown
-          try {
-            raw = JSON.parse(body)
-          } catch {
-            throw new CollectionError('invalid-request', 'Invalid JSON body')
-          }
-          parsed = parseCollectionsRequest(raw)
-        } catch (error) {
-          if (error instanceof CollectionError) {
-            return reply({ ok: false, error: error.code, detail: error.detail }, 400)
-          }
-          return reply({ ok: false, error: 'invalid-request' }, 400)
-        }
-
-        if (parsed.action === 'snapshot') {
-          await collectionsReady
-          if (collections === undefined) {
-            return reply({
-              ok: true,
-              value: { available: false, collections: [], catalog: [] },
-            })
-          }
-          try {
-            return reply({ ok: true, value: await collections.snapshot() })
+            const parsed = parseLocalDevRequest(body.value)
+            const value = await service.handle(parsed)
+            return jsonResponse({ ok: true, value })
           } catch (error) {
-            return reply({
+            if (error instanceof LocalDevError) {
+              const status = error.code === 'invalid-request' ? 400
+                : error.code === 'forbidden' ? 403
+                : 409
+              return jsonResponse({ ok: false, error: error.code, detail: error.detail }, status)
+            }
+            return jsonResponse({
+              ok: false,
+              error: 'switch-failed',
+              detail: error instanceof Error ? error.message : String(error),
+            }, 500)
+          }
+        },
+      },
+      {
+        path: COLLECTIONS_ROUTE,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        async handle(request) {
+          const body = await readJsonObjectBody(request, {
+            maxBytes: COLLECTIONS_BODY_LIMIT,
+            formatError: formatInvalidRequest,
+          })
+          if (!body.ok) return body.response
+          let parsed: CollectionsRequest
+          try {
+            parsed = parseCollectionsRequest(body.value)
+          } catch (error) {
+            if (error instanceof CollectionError) {
+              return jsonResponse({ ok: false, error: error.code, detail: error.detail }, 400)
+            }
+            return jsonResponse({ ok: false, error: 'invalid-request' }, 400)
+          }
+
+          if (parsed.action === 'snapshot') {
+            await collectionsReady
+            if (collections === undefined) {
+              return jsonResponse({
+                ok: true,
+                value: { available: false, collections: [], catalog: [] },
+              })
+            }
+            try {
+              return jsonResponse({ ok: true, value: await collections.snapshot() })
+            } catch (error) {
+              return jsonResponse({
+                ok: false,
+                error: 'operation-failed',
+                detail: error instanceof Error ? error.message : String(error),
+              }, 500)
+            }
+          }
+
+          try {
+            await collectionsReady
+            const service = collections
+            if (service === undefined) {
+              return jsonResponse({ ok: false, error: 'storage-unavailable' }, 503)
+            }
+            switch (parsed.action) {
+              case 'operation':
+                return jsonResponse({ ok: true, value: (await service.currentOperation()) ?? null })
+              case 'save':
+                return jsonResponse({ ok: true, value: await service.saveCollection(parsed) })
+              case 'delete':
+                return jsonResponse({ ok: true, value: await service.deleteCollection(parsed.id, parsed.expectedRevision) })
+              case 'toggle':
+                return jsonResponse({ ok: true, value: await service.startToggle(parsed.id, parsed.command) })
+            }
+          } catch (error) {
+            if (error instanceof CollectionError) {
+              const status = error.code === 'invalid-request' ? 400
+                : error.code === 'not-found' ? 404
+                  : error.code === 'conflict' || error.code === 'busy' ? 409
+                    : error.code === 'storage-unavailable' ? 503
+                      : 500
+              return jsonResponse({ ok: false, error: error.code, detail: error.detail }, status)
+            }
+            return jsonResponse({
               ok: false,
               error: 'operation-failed',
               detail: error instanceof Error ? error.message : String(error),
             }, 500)
           }
-        }
-
-        try {
-          await collectionsReady
-          const service = collections
-          if (service === undefined) {
-            return reply({ ok: false, error: 'storage-unavailable' }, 503)
-          }
-          switch (parsed.action) {
-            case 'operation':
-              return reply({ ok: true, value: (await service.currentOperation()) ?? null })
-            case 'save':
-              return reply({ ok: true, value: await service.saveCollection(parsed) })
-            case 'delete':
-              return reply({ ok: true, value: await service.deleteCollection(parsed.id, parsed.expectedRevision) })
-            case 'toggle':
-              return reply({ ok: true, value: await service.startToggle(parsed.id, parsed.command) })
-          }
-        } catch (error) {
-          if (error instanceof CollectionError) {
-            const status = error.code === 'invalid-request' ? 400
-              : error.code === 'not-found' ? 404
-                : error.code === 'conflict' || error.code === 'busy' ? 409
-                  : error.code === 'storage-unavailable' ? 503
-                    : 500
-            return reply({ ok: false, error: error.code, detail: error.detail }, status)
-          }
-          return reply({
-            ok: false,
-            error: 'operation-failed',
-            detail: error instanceof Error ? error.message : String(error),
-          }, 500)
-        }
+        },
       },
-    }), `${COLLECTIONS_ROUTE}: browser operation`)
+    ], { description: 'dsh-atlas-dev: browser operations' })
   })
 }
