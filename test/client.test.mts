@@ -1,23 +1,19 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance } from 'react-test-renderer'
+import {
+  assertEightLocaleParity,
+  createTestConfigForm,
+  createTestContext,
+  loadClientBundle,
+  type TestContext,
+} from '@miorin/dsh-plugin-test-kit'
 import { COLLECTION_MEMBER_LIMIT, COLLECTIONS_ROUTE } from '../lib/collection-types.js'
 import { LOCAL_DEV_ROUTE } from '../lib/local-dev-types.js'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-
-let registration: { id: string; factory: (require: (id: string) => unknown) => { name?: string; inject: string[]; apply: (ctx: unknown) => void } }
-;(globalThis as Record<string, unknown>).window = {
-  __ModuleLoader__: { load(entry: typeof registration) { registration = entry } },
-}
-await import('../client.js')
-delete (globalThis as Record<string, unknown>).window
-assert.equal(registration!.id, '@miorin/dsh-atlas-dev')
-
-const testRequire = createRequire(import.meta.url)
 
 interface StubSegmentOption {
   readonly value: string
@@ -131,7 +127,28 @@ const testPrimitivesStub = {
   }) => createElement('span', { 'data-test-tooltip-label': label }, children as never),
 }
 
-const plugin = registration!.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? testPrimitivesStub : testRequire(id))
+const bundle = loadClientBundle(new URL('../client.js', import.meta.url), {
+  expectedId: '@miorin/dsh-atlas-dev',
+  primitives: testPrimitivesStub,
+})
+const plugin = bundle.plugin
+
+function findSlot(ctx: TestContext, name: string, key?: string) {
+  const entries = ctx.slots.entries(name)
+  return key === undefined
+    ? entries[0]
+    : entries.find(entry => (entry.options.key ?? entry.options.id) === key)
+}
+
+function overrideLocaleBind(
+  ctx: TestContext,
+  translate: (key: string, params?: Record<string, unknown>) => string,
+) {
+  const base = ctx.locale
+  ctx.setService('locale', Object.create(base, {
+    bind: { value: () => translate },
+  }))
+}
 
 function mountSync(element: Parameters<typeof create>[0]): ReturnType<typeof create> {
   let view: ReturnType<typeof create>
@@ -146,91 +163,69 @@ function textContent(node: ReactTestInstance): string {
 }
 
 test('declares services, registers slots and 8 locales, and disposes cleanly', () => {
-  const effects: Array<() => void> = []
   const subscriptions = new Set<string>()
-  const slots = new Map<string, { name: string; options: Record<string, unknown>; render: (p: Record<string, unknown>) => unknown }>()
-  const locales = new Map<string, Record<string, Record<string, string>>>()
   const opened: string[] = []
   let navigationAvailable = true
-  let currentLanguage = 'zh'
 
-  const form = {
-    snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } },
-    getSnapshot() { return this.snapshot },
-    subscribe() { return () => {} },
-  }
+  const form = createTestConfigForm({ localWorkspaceDir: '' })
   const subscribe = (event: string) => {
     subscriptions.add(event)
     return () => subscriptions.delete(event)
   }
+  const ctx = createTestContext({
+    activeLocale: 'zh',
+    services: {
+      remote: { pluginManager: {}, $on: subscribe },
+    },
+  })
+  const baseGet = ctx.get
+  ctx.get = (name: string) => name === 'pluginNavigation'
+    ? (navigationAvailable ? { openBundle: (bundleName: string) => opened.push(bundleName) } : undefined)
+    : baseGet(name)
+  const baseOn = ctx.on
+  ctx.on = (event: string, listener: (...args: any[]) => void) => {
+    subscriptions.add(event)
+    const cleanup = baseOn(event, listener)
+    return () => {
+      subscriptions.delete(event)
+      cleanup()
+    }
+  }
+  ctx.configForms.register('dsh-atlas-dev', form)
 
   assert.equal(plugin.name, '@miorin/dsh-atlas-dev')
   assert.deepEqual(plugin.inject, ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms'])
-  plugin.apply({
-    effect(install: () => () => void) { effects.push(install()) },
-    on: subscribe,
-    get: (name: string) => name === 'pluginNavigation' && navigationAvailable
-      ? { openBundle: (bundle: string) => opened.push(bundle) }
-      : undefined,
-    remote: { pluginManager: {}, $on: subscribe },
-    configForms: { get(id: string) { assert.equal(id, 'dsh-atlas-dev'); return form } },
-    locale: {
-      bind: (namespace: string) => (key: string, params?: { name: string }) =>
-        locales.get(namespace)?.[currentLanguage][key].replace('{name}', params?.name ?? ''),
-      subscribe: () => () => {},
-      getSnapshot: () => currentLanguage,
-      register(namespace: string, labels: Record<string, Record<string, string>>) {
-        locales.set(namespace, labels)
-        return () => locales.delete(namespace)
-      },
-    },
-    slots: {
-      inject(slot: string, register: () => () => void) {
-        assert.ok(['plugins.tab', 'plugins.bundle.config', 'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section', 'shell.overlay'].includes(slot))
-        return register()
-      },
-      registerFactory(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
-        const name = String(options.name)
-        slots.set(name, { name, options, render })
-        return () => slots.delete(name)
-      },
-      register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
-        slots.set(`${options.name}:${options.key ?? options.id}`, { name: String(options.name), options, render })
-        return () => slots.delete(`${options.name}:${options.key ?? options.id}`)
-      },
-    },
-  })
+  plugin.apply(ctx)
 
-  assert.equal(slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')?.name, 'plugins.bundle.config')
-  const tab = slots.get('plugins.tab:dsh-atlas-dev')!
+  assert.equal(findSlot(ctx, 'plugins.bundle.config', '@miorin/dsh-atlas-dev')?.options.name, 'plugins.bundle.config')
+  const tab = findSlot(ctx, 'plugins.tab', 'dsh-atlas-dev')!
   assert.equal(tab.options.order, -800)
-  assert.equal(slots.get('shell.overlay:miorin.plugin-tab-order')?.options.priority, -800)
+  assert.equal(findSlot(ctx, 'shell.overlay', 'miorin.plugin-tab-order')?.options.priority, -800)
   assert.equal(typeof tab.options.label, 'function')
   const tabLabel = tab.options.label as () => string
-  assert.equal(slots.get('plugins.detail.actions:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
-  assert.equal(slots.get('plugins.detail.badge:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
-  assert.equal(slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
-  assert.equal(slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')?.options.locale, 'dsh-atlas-dev')
+  assert.equal(findSlot(ctx, 'plugins.detail.actions', '@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
+  assert.equal(findSlot(ctx, 'plugins.detail.badge', '@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
+  assert.equal(findSlot(ctx, 'plugins.detail.section', '@miorin/dsh-atlas-dev')?.options.locale, 'dsh-atlas-dev')
+  assert.equal(findSlot(ctx, 'shell.overlay', '@miorin/dsh-atlas-dev:diagnostics')?.options.locale, 'dsh-atlas-dev')
   assert.deepEqual([...subscriptions].sort(), ['connection/reset', 'plugin-manager/changed', 'slots/changed'])
 
+  const labels = ctx.locale.getNamespace('dsh-atlas-dev')!
+  assertEightLocaleParity(labels)
+  assert.equal('notInstalled' in labels.en, true)
+  assert.equal('sourceLocal' in labels.en, false)
+
   // Healthy state: shell.overlay pill renders null (completely invisible)
-  const overlaySlot = slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')!
-  const healthyOverlay = mountSync(createElement(overlaySlot.render as never, {
-    t: (key: string) => locales.get('dsh-atlas-dev')?.zh[key] ?? key,
+  const overlaySlot = findSlot(ctx, 'shell.overlay', '@miorin/dsh-atlas-dev:diagnostics')!
+  const healthyOverlay = mountSync(createElement(overlaySlot.component as never, {
+    t: (key: string) => labels.zh[key] ?? key,
   }))
   assert.equal(healthyOverlay.toJSON(), null)
   act(() => healthyOverlay.unmount())
 
-  const labels = locales.get('dsh-atlas-dev')!
-  const expectedLocales = ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru']
-  assert.deepEqual(Object.keys(labels).sort(), [...expectedLocales].sort())
-  assert.equal('notInstalled' in labels.en, true)
-  assert.equal('sourceLocal' in labels.en, false)
   for (const [language, localized] of Object.entries(labels)) {
-    currentLanguage = language
+    ctx.locale.setLocale(language)
     assert.ok(localized.devTab.length > 0, language)
     assert.equal(tabLabel(), localized.devTab, language)
-    assert.deepEqual(Object.keys(localized).sort(), Object.keys(labels.en).sort(), language)
     const { meta } = JSON.parse(readFileSync(new URL(`../locale/${language}.json`, import.meta.url), 'utf8')) as {
       meta: { title: string; description: string; detail?: string }
     }
@@ -245,29 +240,26 @@ test('declares services, registers slots and 8 locales, and disposes cleanly', (
     if (language === 'en') assert.equal(meta.title, 'Development Modular Improvement Plan')
   }
 
-  currentLanguage = 'en'
+  ctx.locale.setLocale('en')
   assert.equal(tabLabel(), 'Dev')
-  currentLanguage = 'zh'
+  ctx.locale.setLocale('zh')
   assert.equal(tabLabel(), '开发')
   navigationAvailable = false
-  const restricted = mountSync(createElement(tab.render as never, { openPackage: assert.fail, useRemoteAccess: () => false }))
+  const restricted = mountSync(createElement(tab.component as never, { openPackage: assert.fail, useRemoteAccess: () => false }))
   assert.equal(textContent(restricted.root.findByType('h2')), labels.zh.devBundleTitle)
   assert.equal(textContent(restricted.root.findByType('p')), labels.zh.readDenied)
   assert.equal(restricted.root.findAllByType('input').length, 0)
   assert.equal(restricted.root.findAllByType('button').length, 0)
   act(() => restricted.unmount())
 
-  assert.equal(slots.has('plugins.detail.actions:@miorin/dsh-atlas-dev:open-dev-details'), false)
+  assert.equal(findSlot(ctx, 'plugins.detail.actions', '@miorin/dsh-atlas-dev:open-dev-details'), undefined)
 
-  for (const dispose of effects.reverse()) dispose()
-  assert.equal(locales.size, 0)
-  assert.equal(slots.size, 0)
+  ctx.disposeSync()
+  ctx.assertClean([form])
   assert.equal(subscriptions.size, 0)
 })
 
 test('renders dev workspace panel, switches whole bundles, and excludes self', async () => {
-  const effects: Array<() => void> = []
-  const mutations: unknown[][] = []
   const fetchRequests: Array<{ action: string; packageName?: string; mode?: string }> = []
   const openedBundles: string[] = []
   const originalFetch = globalThis.fetch
@@ -275,18 +267,20 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
   let holdSource: Promise<void> | undefined
   let sessionEnabled = false
   const writes: Array<[string, boolean]> = []
+  const form = createTestConfigForm({ localWorkspaceDir: '/repos' })
 
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; packageName?: string; mode?: string }
     fetchRequests.push(body)
     if (body.action === 'overview') {
+      const workspaceDir = form.getSnapshot().value?.localWorkspaceDir ?? ''
       return {
         async json() {
           return {
             ok: true,
             value: {
-              workspaceDir: form.snapshot.value.localWorkspaceDir,
-              workspaceDirValid: form.snapshot.value.localWorkspaceDir.startsWith('/'),
+              workspaceDir,
+              workspaceDirValid: workspaceDir.startsWith('/'),
               bundles: [
                 {
                   packageName: '@miorin/dsh-atlas-profile',
@@ -386,98 +380,66 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     } as unknown as Response
   }) as unknown as typeof fetch
 
-  const form = {
-    snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '/repos' } },
-    listeners: new Set<() => void>(),
-    getSnapshot() { return this.snapshot },
-    subscribe(listener: () => void) {
-      this.listeners.add(listener)
-      return () => { this.listeners.delete(listener) }
-    },
-    async mutate(ops: unknown[]) {
-      mutations.push(ops)
-      return true
-    },
-  }
-
-  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  plugin.apply({
-    effect(install: () => () => void) { effects.push(install()) },
-    on: () => () => {},
-    get(service: string) {
-      if (service === 'pluginNavigation') {
-        return {
-          openBundle(packageName: string) { openedBundles.push(packageName) },
-        }
-      }
-      return undefined
-    },
-    remote: {
-      pluginManager: {
-        async listPlugins() {
-          return { ok: true, value: [] }
-        },
-        async setBundleEnabled(name: string, enabled: boolean) {
-          writes.push([name, enabled])
-          sessionEnabled = enabled
-          return { ok: true, value: { application: 'applied' } }
-        },
-        async listBundles(...args: unknown[]) {
-          if (args.length !== 1) {
-            throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
-          }
-          assert.deepEqual(args[0], {})
-          return {
-            ok: true,
-            value: [
-              { name: '@miorin/dsh-atlas-profile', enabled: true, meta: { title: 'Atlas Profile', icon: 'data:image/svg+xml,atlas' }, rows: [] },
-              {
-                name: '@miorin/dsh-atlas-list',
-                enabled: true,
-                meta: { title: 'List Atlas' },
-                rows: [
-                  { rowId: 'watched', entryId: 'watched/entry', moduleName: '@miorin/dsh-watched-sessions/extra', meta: { title: 'Watched Sessions' } },
-                  { rowId: 'draft', entryId: 'draft/entry', moduleName: '@miorin/dsh-session-draft', meta: { title: 'Session Draft' } },
-                ],
-              },
-              {
-                name: '@miorin/dsh-atlas-session',
-                enabled: sessionEnabled,
-                readOnlyReason: sessionEnabled ? 'management-required' : undefined,
-                meta: { title: 'Session Atlas' },
-                rows: [
-                  { rowId: 'next', entryId: sessionEnabled ? 'next/entry' : undefined, moduleName: '@miorin/dsh-next-actions', meta: { title: 'Next Actions' } },
-                ],
-              },
-            ],
-          }
-        },
+  const ctx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      pluginNavigation: {
+        openBundle(packageName: string) { openedBundles.push(packageName) },
       },
-      $on: () => () => {},
-    },
-    configForms: { get: () => form },
-    locale: {
-      bind: () => (key: string) => key,
-      resolveText: (text: unknown) => (typeof text === 'string' ? text : ''),
-      register: () => () => {},
-      subscribe: () => () => {},
-      getSnapshot: () => 'en',
-    },
-    slots: {
-      inject: (_: string, register: () => () => void) => register(),
-      registerFactory: () => () => {},
-      register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
-        slots.set(options.name, render)
-        return () => {}
+      remote: {
+        pluginManager: {
+          async listPlugins() {
+            return { ok: true, value: [] }
+          },
+          async setBundleEnabled(name: string, enabled: boolean) {
+            writes.push([name, enabled])
+            sessionEnabled = enabled
+            return { ok: true, value: { application: 'applied' } }
+          },
+          async listBundles(...args: unknown[]) {
+            if (args.length !== 1) {
+              throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+            }
+            assert.deepEqual(args[0], {})
+            return {
+              ok: true,
+              value: [
+                { name: '@miorin/dsh-atlas-profile', enabled: true, meta: { title: 'Atlas Profile', icon: 'data:image/svg+xml,atlas' }, rows: [] },
+                {
+                  name: '@miorin/dsh-atlas-list',
+                  enabled: true,
+                  meta: { title: 'List Atlas' },
+                  rows: [
+                    { rowId: 'watched', entryId: 'watched/entry', moduleName: '@miorin/dsh-watched-sessions/extra', meta: { title: 'Watched Sessions' } },
+                    { rowId: 'draft', entryId: 'draft/entry', moduleName: '@miorin/dsh-session-draft', meta: { title: 'Session Draft' } },
+                  ],
+                },
+                {
+                  name: '@miorin/dsh-atlas-session',
+                  enabled: sessionEnabled,
+                  readOnlyReason: sessionEnabled ? 'management-required' : undefined,
+                  meta: { title: 'Session Atlas' },
+                  rows: [
+                    { rowId: 'next', entryId: sessionEnabled ? 'next/entry' : undefined, moduleName: '@miorin/dsh-next-actions', meta: { title: 'Next Actions' } },
+                  ],
+                },
+              ],
+            }
+          },
+        },
+        $on: () => () => {},
       },
     },
   })
+  overrideLocaleBind(ctx, key => key)
+  ctx.configForms.register('dsh-atlas-dev', form)
+  plugin.apply(ctx)
 
-  const Panel = slots.get('plugins.bundle.config')!
-  const Tab = slots.get('plugins.tab')!
-  const DetailAction = slots.get('plugins.detail.actions')!
-  const DetailSection = slots.get('plugins.detail.section')!
-  const DetailBadge = slots.get('plugins.detail.badge')!
+  const Panel = findSlot(ctx, 'plugins.bundle.config')!.component
+  const Tab = findSlot(ctx, 'plugins.tab')!.component
+  const DetailAction = findSlot(ctx, 'plugins.detail.actions')!.component
+  const DetailSection = findSlot(ctx, 'plugins.detail.section')!.component
+  const DetailBadge = findSlot(ctx, 'plugins.detail.badge')!.component
   const detailProps = (name: string, useRemoteAccess = (_endpoint: string) => true) => ({
     subject: { kind: 'bundle', pkg: { name, installed: true, availability: 'profile', official: false, enabled: true, rows: [] } },
     t: (key: string) => key,
@@ -571,7 +533,7 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     await act(async () => {
       pageView!.root.findByProps({ className: 'dsh-atlas-dev-save' }).props.onClick()
     })
-    assert.deepEqual(mutations, [[{ op: 'set', path: ['localWorkspaceDir'], value: '/next-repos' }]])
+    assert.deepEqual(form.writes.map(write => write.ops), [[{ op: 'set', path: ['localWorkspaceDir'], value: '/next-repos' }]])
     await open(pageView!.root, { 'data-atlas-dev-filter': 'all' })
 
     // Icons render custom SVG URLs when available and fall back to PluginArtworkDefault otherwise.
@@ -775,15 +737,13 @@ test('renders dev workspace panel, switches whole bundles, and excludes self', a
     for (const mounted of [summaryView, pageView, atlasDetailView, selfDetailView, listDetailView, badgeView, rowDetailView, rowBadgeView, ...detailViews]) {
       if (mounted !== undefined) act(() => mounted.unmount())
     }
-    for (const dispose of effects.reverse()) dispose()
+    ctx.disposeSync()
   }
-  assert.equal(form.listeners.size, 0)
+  ctx.assertClean([form])
 })
 
 test('surfaces slot abdications, entry errors, module import errors, and long-animation-frame warnings cleanly', async () => {
-  const effects: Array<() => void> = []
-  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  const eventListeners = new Map<string, Set<() => void>>()
+  const remoteListeners = new Map<string, Set<() => void>>()
   const entriesStateListeners = new Set<() => void>()
   const openedBundles: string[] = []
   let entryErrorListener: ((key: string, reg: { registrant?: string; locale?: string; options?: Record<string, unknown> }, error: unknown, info: { abdicated: boolean }) => void) | undefined
@@ -839,69 +799,32 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     },
   })) as unknown as typeof fetch
 
-  const form = {
-    snapshot: { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: '' } },
-    getSnapshot() { return this.snapshot },
-    subscribe() { return () => {} },
-  }
-
-  const locale = {
-    bind: () => (key: string, params?: Record<string, unknown>) =>
-      params ? `${key}:${JSON.stringify(params)}` : key,
-    subscribe: () => () => {},
-    getSnapshot: () => 'en',
-    register: () => () => {},
-    resolveText: (text: string) => text,
-  }
-
-  const views: Array<ReturnType<typeof create>> = []
-  try {
-    let installedEffects = 0
-    plugin.apply({
-      effect(install: () => () => void) {
-        if (installedEffects === 0) {
-          // Verify diagnostics store stays inert before ctx.effect starts it
-          assert.equal(entryErrorListener, undefined)
-        }
-        installedEffects += 1
-        effects.push(install())
-      },
-      on(event: string, listener: () => void) {
-        let set = eventListeners.get(event)
-        if (!set) {
-          set = new Set()
-          eventListeners.set(event, set)
-        }
-        set.add(listener)
-        return () => { set!.delete(listener) }
-      },
-      get(name: string) {
-        if (name === 'pluginNavigation') return { openBundle: (pkg: string) => openedBundles.push(pkg) }
-        if (name === 'modules') {
-          return {
-            manifest: {
-              plugins: [
-                { id: '@miorin/dsh-load-broken' },
-                { id: '@miorin/dsh-acp-agents' },
-                { id: '@miorin/dsh-watched-sessions' },
-                { id: '@miorin/dsh-premount-broken' },
-                { id: '@miorin/dsh-crash-demo' },
-                { id: '@miorin/dsh-hung' },
-              ],
+  const form = createTestConfigForm({ localWorkspaceDir: '' })
+  const ctx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      pluginNavigation: { openBundle: (pkg: string) => openedBundles.push(pkg) },
+      modules: {
+        manifest: {
+          plugins: [
+            { id: '@miorin/dsh-load-broken' },
+            { id: '@miorin/dsh-acp-agents' },
+            { id: '@miorin/dsh-watched-sessions' },
+            { id: '@miorin/dsh-premount-broken' },
+            { id: '@miorin/dsh-crash-demo' },
+            { id: '@miorin/dsh-hung' },
+          ],
+        },
+        entries: {
+          state: {
+            getSnapshot: () => ({ syncing: false, failures: entriesFailures }),
+            subscribe: (listener: () => void) => {
+              entriesStateListeners.add(listener)
+              return () => { entriesStateListeners.delete(listener) }
             },
-            entries: {
-              state: {
-                getSnapshot: () => ({ syncing: false, failures: entriesFailures }),
-                subscribe: (listener: () => void) => {
-                  entriesStateListeners.add(listener)
-                  return () => { entriesStateListeners.delete(listener) }
-                },
-              },
-            },
-            importError: (id: string) => (id === '@miorin/dsh-load-broken' ? moduleError : undefined),
-          }
-        }
-        return undefined
+          },
+        },
+        importError: (id: string) => (id === '@miorin/dsh-load-broken' ? moduleError : undefined),
       },
       remote: {
         pluginManager: {
@@ -921,38 +844,49 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
           }),
         },
         $on: (event: string, listener: () => void) => {
-          let set = eventListeners.get(event)
+          let set = remoteListeners.get(event)
           if (!set) {
             set = new Set()
-            eventListeners.set(event, set)
+            remoteListeners.set(event, set)
           }
           set.add(listener)
           return () => { set!.delete(listener) }
         },
       },
-      configForms: { get: () => form },
-      locale,
-      slots: {
-        inject: (_slot: string, register: () => () => void) => register(),
-        registerFactory: () => () => {},
-        register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
-          slots.set(`${options.name}:${options.key ?? options.id}`, render)
-          return () => slots.delete(`${options.name}:${options.key ?? options.id}`)
-        },
-        snapshot: () => snapshotNodes,
-        onEntryError(fn: typeof entryErrorListener) {
-          entryErrorListener = fn
-          return () => { entryErrorListener = undefined }
-        },
-      },
-    })
+    },
+  })
+  overrideLocaleBind(ctx, (key, params) => params ? `${key}:${JSON.stringify(params)}` : key)
+  ctx.configForms.register('dsh-atlas-dev', form)
+  const rawSlots = Object.getPrototypeOf(ctx.slots) as typeof ctx.slots & {
+    snapshot: () => unknown
+    onEntryError: (fn: typeof entryErrorListener) => () => void
+  }
+  rawSlots.snapshot = () => snapshotNodes
+  rawSlots.onEntryError = (fn: typeof entryErrorListener) => {
+    entryErrorListener = fn
+    return () => { entryErrorListener = undefined }
+  }
+
+  const views: Array<ReturnType<typeof create>> = []
+  try {
+    let installedEffects = 0
+    const baseEffect = ctx.effect
+    ctx.effect = (install, label) => {
+      if (installedEffects === 0) {
+        // Verify diagnostics store stays inert before ctx.effect starts it
+        assert.equal(entryErrorListener, undefined)
+      }
+      installedEffects += 1
+      return baseEffect(install, label)
+    }
+    plugin.apply(ctx)
 
     const t = (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${JSON.stringify(params)}` : key
-    const Overlay = slots.get('shell.overlay:@miorin/dsh-atlas-dev:diagnostics')!
-    const DetailBadge = slots.get('plugins.detail.badge:@miorin/dsh-atlas-dev')!
-    const DetailSection = slots.get('plugins.detail.section:@miorin/dsh-atlas-dev')!
-    const DevPanel = slots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+    const Overlay = findSlot(ctx, 'shell.overlay', '@miorin/dsh-atlas-dev:diagnostics')!.component
+    const DetailBadge = findSlot(ctx, 'plugins.detail.badge', '@miorin/dsh-atlas-dev')!.component
+    const DetailSection = findSlot(ctx, 'plugins.detail.section', '@miorin/dsh-atlas-dev')!.component
+    const DevPanel = findSlot(ctx, 'plugins.bundle.config', '@miorin/dsh-atlas-dev')!.component
 
     const overlayView = mountSync(createElement(Overlay as never, { t }))
     const badgeView = mountSync(createElement(DetailBadge as never, {
@@ -1062,7 +996,7 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     act(() => jumpToBundle.props.onClick())
     assert.equal(openedBundles.at(-1), '@miorin/dsh-atlas-list')
 
-    const Tab = slots.get('plugins.tab:dsh-atlas-dev')!
+    const Tab = findSlot(ctx, 'plugins.tab', 'dsh-atlas-dev')!.component
     const diagnosticTargets: string[] = []
     await act(async () => {
       views.push(create(createElement(Tab as never, {
@@ -1091,7 +1025,7 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     moduleError = new Error('module factory threw')
     entriesFailures = [{ id: '@miorin/dsh-hung', message: 'client-modules: @miorin/dsh-hung is waiting for activation' }]
     act(() => {
-      for (const listener of eventListeners.get('plugin-manager/changed') ?? []) listener()
+      for (const listener of remoteListeners.get('plugin-manager/changed') ?? []) listener()
     })
     assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-load-broken' }).length, 1)
     assert.equal(panelView!.root.findAllByProps({ 'data-atlas-dev-fault-pkg': '@miorin/dsh-hung' }).length, 1)
@@ -1152,8 +1086,10 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
     globalThis.PerformanceObserver = originalPerfObserver
     globalThis.fetch = originalFetch
     for (const view of views) act(() => view.unmount())
-    for (const dispose of effects.reverse()) dispose()
+    ctx.disposeSync()
   }
+  ctx.assertClean([form])
+  assert.equal(remoteListeners.get('plugin-manager/changed')?.size ?? 0, 0)
   assert.equal(perfDisconnected, true)
   assert.equal(entryErrorListener, undefined)
   assert.equal(entriesStateListeners.size, 0)
@@ -1161,7 +1097,6 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
 
 test('client pluginManager.listBundles falls back on legacy 0-arg gateway and tolerates non-arity failure', async () => {
   const originalFetch = globalThis.fetch
-  const effects: Array<() => void> = []
   globalThis.fetch = (async () => ({
     ok: true,
     async json() {
@@ -1170,85 +1105,53 @@ test('client pluginManager.listBundles falls back on legacy 0-arg gateway and to
   })) as unknown as typeof fetch
 
   const legacyCalls: unknown[][] = []
-  const legacySlots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  const formSnap = { status: 'ready', writable: true, value: { localWorkspaceDir: '/work' } }
-  const makeForm = () => ({
-    getSnapshot: () => formSnap,
-    subscribe: () => () => {},
-    mutate: async () => true,
-  })
-  plugin.apply({
-    effect(install: () => () => void) { effects.push(install()) },
-    on: () => () => {},
-    get: () => undefined,
-    remote: {
-      pluginManager: {
-        async listBundles(...args: unknown[]) {
-          legacyCalls.push(args)
-          if (args.length !== 0) {
-            throw new Error(`client api: pluginManager/listBundles expected 0 argument(s), got ${args.length}`)
-          }
-          return { ok: true, value: [{ name: '@miorin/dsh-atlas-list', meta: { title: 'List Atlas' }, rows: [] }] }
+  const legacyForm = createTestConfigForm({ localWorkspaceDir: '/work' })
+  const legacyCtx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      remote: {
+        pluginManager: {
+          async listBundles(...args: unknown[]) {
+            legacyCalls.push(args)
+            if (args.length !== 0) {
+              throw new Error(`client api: pluginManager/listBundles expected 0 argument(s), got ${args.length}`)
+            }
+            return { ok: true, value: [{ name: '@miorin/dsh-atlas-list', meta: { title: 'List Atlas' }, rows: [] }] }
+          },
         },
-      },
-      $on: () => () => {},
-    },
-    configForms: { get: makeForm },
-    locale: {
-      bind: () => (key: string) => key,
-      subscribe: () => () => {},
-      getSnapshot: () => 'en',
-      resolveText: (value: unknown) => (typeof value === 'string' ? value : ''),
-      register: () => () => {},
-    },
-    slots: {
-      inject: (_: string, register: () => () => void) => register(),
-      registerFactory: () => () => {},
-      register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
-        legacySlots.set(`${options.name}:${options.key ?? options.id}`, render)
-        return () => {}
+        $on: () => () => {},
       },
     },
   })
+  overrideLocaleBind(legacyCtx, key => key)
+  legacyCtx.configForms.register('dsh-atlas-dev', legacyForm)
+  plugin.apply(legacyCtx)
 
   let failCalls = 0
-  const failSlots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  plugin.apply({
-    effect(install: () => () => void) { effects.push(install()) },
-    on: () => () => {},
-    get: () => undefined,
-    remote: {
-      pluginManager: {
-        async listBundles() {
-          failCalls += 1
-          throw new Error('gateway/internal')
+  const failForm = createTestConfigForm({ localWorkspaceDir: '/work' })
+  const failCtx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      remote: {
+        pluginManager: {
+          async listBundles() {
+            failCalls += 1
+            throw new Error('gateway/internal')
+          },
         },
-      },
-      $on: () => () => {},
-    },
-    configForms: { get: makeForm },
-    locale: {
-      bind: () => (key: string) => key,
-      subscribe: () => () => {},
-      getSnapshot: () => 'en',
-      resolveText: (value: unknown) => (typeof value === 'string' ? value : ''),
-      register: () => () => {},
-    },
-    slots: {
-      inject: (_: string, register: () => () => void) => register(),
-      registerFactory: () => () => {},
-      register(options: Record<string, unknown>, render: (p: Record<string, unknown>) => unknown) {
-        failSlots.set(`${options.name}:${options.key ?? options.id}`, render)
-        return () => {}
+        $on: () => () => {},
       },
     },
   })
+  overrideLocaleBind(failCtx, key => key)
+  failCtx.configForms.register('dsh-atlas-dev', failForm)
+  plugin.apply(failCtx)
 
   let legacyView: ReturnType<typeof create> | undefined
   let failView: ReturnType<typeof create> | undefined
   try {
-    const LegacyPanel = legacySlots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
-    const FailPanel = failSlots.get('plugins.bundle.config:@miorin/dsh-atlas-dev')!
+    const LegacyPanel = findSlot(legacyCtx, 'plugins.bundle.config', '@miorin/dsh-atlas-dev')!.component
+    const FailPanel = findSlot(failCtx, 'plugins.bundle.config', '@miorin/dsh-atlas-dev')!.component
     await act(async () => {
       legacyView = create(createElement(LegacyPanel as never, { view: 'page', useRemoteAccess: () => true }))
       failView = create(createElement(FailPanel as never, { view: 'page', useRemoteAccess: () => true }))
@@ -1263,8 +1166,11 @@ test('client pluginManager.listBundles falls back on legacy 0-arg gateway and to
     globalThis.fetch = originalFetch
     if (legacyView !== undefined) act(() => legacyView.unmount())
     if (failView !== undefined) act(() => failView.unmount())
-    for (const dispose of effects.reverse()) dispose()
+    legacyCtx.disposeSync()
+    failCtx.disposeSync()
   }
+  legacyCtx.assertClean([legacyForm])
+  failCtx.assertClean([failForm])
 })
 
 interface MountedCollections {
@@ -1299,7 +1205,6 @@ async function mountCollectionsPanel(
     translate?: (key: string, params?: Record<string, unknown>) => string
   } = {},
 ): Promise<MountedCollections> {
-  const effects: Array<() => void> = []
   const requests: Array<Record<string, unknown>> = []
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
@@ -1317,47 +1222,28 @@ async function mountCollectionsPanel(
     return { status: 200, async json() { return { ok: true, value } } } as unknown as Response
   }) as unknown as typeof fetch
 
-  const slots = new Map<string, (props: Record<string, unknown>) => unknown>()
-  const formSnapshot = { status: 'ready', writable: true, revision: 1, value: { localWorkspaceDir: workspaceDir } }
-  let view: ReturnType<typeof create> | undefined
-  const close = () => {
-    globalThis.fetch = originalFetch
-    if (view !== undefined) act(() => view!.unmount())
-    for (const dispose of effects.reverse()) dispose()
-  }
-  try {
-    plugin.apply({
-      effect(install: () => () => void) { effects.push(install()) },
-      on: () => () => {},
-      get: () => undefined,
+  const form = createTestConfigForm({ localWorkspaceDir: workspaceDir })
+  const ctx = createTestContext({
+    activeLocale: 'en',
+    services: {
       remote: {
         pluginManager: { listBundles: async () => ({ ok: true, value: bundleMeta }), ...pluginManager },
         $on: () => () => {},
       },
-      configForms: { get: () => ({ getSnapshot: () => formSnapshot, subscribe: () => () => {} }) },
-      locale: {
-        bind: () => translate,
-        resolveText: (text: unknown) => (
-          typeof text === 'string'
-            ? text
-            : typeof (text as { en?: unknown } | null)?.en === 'string'
-              ? (text as { en: string }).en
-              : ''
-        ),
-        register: () => () => {},
-        subscribe: () => () => {},
-        getSnapshot: () => 'en',
-      },
-      slots: {
-        inject: (_slot: string, register: () => () => void) => register(),
-        registerFactory: () => () => {},
-        register(options: { name: string }, render: (props: Record<string, unknown>) => unknown) {
-          slots.set(options.name, render)
-          return () => {}
-        },
-      },
-    })
-    const Target = slots.get(surface === 'tab' ? 'plugins.tab' : 'plugins.bundle.config')!
+    },
+  })
+  overrideLocaleBind(ctx, translate)
+  ctx.configForms.register('dsh-atlas-dev', form)
+  let view: ReturnType<typeof create> | undefined
+  const close = () => {
+    globalThis.fetch = originalFetch
+    if (view !== undefined) act(() => view!.unmount())
+    ctx.disposeSync()
+    ctx.assertClean([form])
+  }
+  try {
+    plugin.apply(ctx)
+    const Target = findSlot(ctx, surface === 'tab' ? 'plugins.tab' : 'plugins.bundle.config')!.component
     await act(async () => {
       view = create(createElement(Target as never, { view: 'page', useRemoteAccess: () => true, ...panelProps }), options)
       await new Promise(resolve => setTimeout(resolve, 10))
