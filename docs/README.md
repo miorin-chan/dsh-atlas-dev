@@ -47,6 +47,9 @@ Host 通过受浏览器会话鉴权的 `POST /api/dsh-atlas-local-dev` 路由提
   重载订阅）与被动 `PerformanceObserver`（`long-animation-frame`），全部监听均在 `ctx.effect` 内启停。
   退槽快照与崩溃事件按 `SlotCore` 唯一槽位主键 `(slot, key, id, priority)` 一对一关联，
   并通过运行期已安装 bundle / 模块清单将压缩 `registrant`、无作用域 `id` 或 `locale` 还原为规范包名与所属可跳转 bundle；
+  已安装 bundle 来自 `listBundles()`。
+  Host 每次回答都要重新扫描全部插件，期间会话列表的响应也得排队，所以出现诊断记录后才请求，
+  之后随 `plugin-manager/changed` 与 `connection/reset` 更新；一切正常时只有打开面板才会读取。
   「清除」动作推进确认水位（详情页仅确认当前插件，面板确认全部），
   不会抹除堆栈证据或重新弹出已关闭的 `shell.overlay` 浮标，新故障或恢复后复发会自动重现。
   单包 15 秒内累计 ≥ 3 次 ≥ 100 ms 的阻塞帧仅在脚本 URL 可明确归因到单包时（如懒加载分片或客户端 HMR 单独

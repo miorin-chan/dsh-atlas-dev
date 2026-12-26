@@ -783,21 +783,27 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
   registerPluginTab(ctx, { id: ENTRY_ID, label: () => t('devTab'), Panel: DevTab })
   ctx.effect(() => {
-    const stopDiagnostics = diagnostics.start()
-    const syncBundlesCatalog = () => {
+    // Outside the panel, which reads its own copy, the bundle list only tells which bundle owns a fault.
+    // The Host rescans every plugin to answer and holds back the session list meanwhile, so ask once a fault exists.
+    let catalogRequested = false
+    const requestCatalog = () => {
+      if (catalogRequested || diagnostics.getSnapshot().records.length === 0) return
       if (typeof manager.listBundles !== 'function') return
+      catalogRequested = true
       void listAllBundles(manager).then(result => {
         if (!disposed && result.ok && 'value' in result) {
           diagnostics.updateCatalog({ bundles: result.value })
         }
       }).catch(() => {})
     }
-    syncBundlesCatalog()
+    const stopCatalog = diagnostics.subscribe(requestCatalog)
+    const stopDiagnostics = diagnostics.start()
     const refreshFromHost = () => {
       if (!disposed) {
+        catalogRequested = false
         emitUpdate()
         diagnostics.refresh()
-        syncBundlesCatalog()
+        requestCatalog()
       }
     }
     const changed = ctx.remote.$on('plugin-manager/changed', refreshFromHost)
@@ -882,6 +888,7 @@ export function apply(ctx: ClientContext): void {
       formChanged()
       reset()
       changed()
+      stopCatalog()
       stopDiagnostics()
     }
   }, `${NS}: detail panel`)

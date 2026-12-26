@@ -1095,6 +1095,69 @@ test('surfaces slot abdications, entry errors, module import errors, and long-an
   assert.equal(entriesStateListeners.size, 0)
 })
 
+test('a healthy page never asks the Host for the bundle list, and a fault asks again after each Host change', async () => {
+  const hostListeners = new Set<() => void>()
+  const slotNodes: unknown[] = []
+  let reads = 0
+  const form = createTestConfigForm({ localWorkspaceDir: '' })
+  const ctx = createTestContext({
+    services: {
+      remote: {
+        pluginManager: {
+          async listBundles() {
+            reads += 1
+            return { ok: true, value: [{ name: '@scope/kit', rows: [{ rowId: 'alarm', moduleName: '@scope/alarm' }] }] }
+          },
+        },
+        $on: (_event: string, listener: () => void) => {
+          hostListeners.add(listener)
+          return () => { hostListeners.delete(listener) }
+        },
+      },
+    },
+  })
+  ctx.configForms.register('dsh-atlas-dev', form)
+  const rawSlots = Object.getPrototypeOf(ctx.slots) as typeof ctx.slots & { snapshot: () => unknown }
+  rawSlots.snapshot = () => slotNodes
+  plugin.apply(ctx)
+
+  const hostChanged = () => act(async () => { for (const listener of hostListeners) listener() })
+  const slotsChanged = () => act(async () => { ctx.emit('slots/changed') })
+  const retired = {
+    type: 'slot', name: 'shell.overlay', kind: 'list', scope: 'root', children: [],
+    occupants: [{ registrant: '@scope/alarm', id: 'alarm', priority: 0, active: false }],
+  }
+  // An official bundle has no source to inspect, so its badge shows faults only.
+  const badge = mountSync(createElement(findSlot(ctx, 'plugins.detail.badge')!.component as never, {
+    subject: { kind: 'bundle', pkg: { name: '@scope/kit', installed: true, official: true } },
+    t: (key: string) => key,
+  }))
+  try {
+    ctx.emit('connection/reset')
+    await hostChanged()
+    assert.equal(reads, 0)
+
+    slotNodes.push(retired)
+    await slotsChanged()
+    assert.equal(reads, 1)
+    assert.ok(badge.root.findByProps({ 'data-atlas-dev-diag-badge': '' }), 'a component fault lights the bundle that holds it')
+    await hostChanged()
+    assert.equal(reads, 2)
+
+    slotNodes.length = 0
+    await slotsChanged()
+    await hostChanged()
+    assert.equal(reads, 2)
+    slotNodes.push(retired)
+    await slotsChanged()
+    assert.equal(reads, 3, 'a list read before the last Host change is out of date')
+  } finally {
+    act(() => badge.unmount())
+    ctx.disposeSync()
+  }
+  ctx.assertClean([form])
+})
+
 test('client pluginManager.listBundles falls back on legacy 0-arg gateway and tolerates non-arity failure', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async () => ({
