@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BUNDLE_FILTERS, createBundleSearch } from '../lib/bundle-search.js'
-import { describeMatch } from '../lib/search-match.js'
+import { BUNDLE_FILTERS, createBundleSearch } from '../src/client/bundle-search.ts'
+import { describeMatch } from '@miorin/dsh-plugin-manager-ui/search-match'
 
 const kit = '@scope/toolkit'
 const solo = '@miorin/dsh-plugin-search'

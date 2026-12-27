@@ -53,10 +53,9 @@ import {
   saveCollection,
   toggleCollection,
 } from './collections-api.js'
-import { useHeldFocus } from './held-focus.js'
+import { useHeldFocus, type PluginSwitches } from '@miorin/dsh-plugin-manager-ui/plugin-switches'
 import type { DevLabelKey } from './labels.js'
 import type { ResolveTextFn, TranslateFn } from './local-dev-detail.js'
-import type { PluginSwitches } from './plugin-switches.js'
 
 /** Display text and artwork for a collection member, resolved from the installed bundle list. */
 interface TargetDisplay {

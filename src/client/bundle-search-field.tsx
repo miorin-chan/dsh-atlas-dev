@@ -1,7 +1,7 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import { Button, IconCloseOutlineRegular, IconSearchOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMemo, useRef } from 'react'
-import { createBundleSearch, type BundleFilter } from '../lib/bundle-search.js'
+import { createBundleSearch, type BundleFilter } from './bundle-search.js'
 import type { BundleLocalDevStatus, UninstalledWorkspaceBundle } from '../lib/local-dev-types.js'
 import type { TranslateFn } from './local-dev-detail.js'
 

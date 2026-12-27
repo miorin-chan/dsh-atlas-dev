@@ -17,7 +17,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { BUNDLE_FILTERS, type BundleFilter } from '../lib/bundle-search.js'
+import { BUNDLE_FILTERS, type BundleFilter } from './bundle-search.js'
 import {
   canUninstall,
   ENTRY_ID,
@@ -30,12 +30,11 @@ import {
   type LocalDevRequest,
   type UninstalledWorkspaceBundle,
 } from '../lib/local-dev-types.js'
-import { describeMatch, type Match } from '../lib/search-match.js'
-import { BundleSearchField, useBundleSearch } from './bundle-search.js'
+import { describeMatch, type Match } from '@miorin/dsh-plugin-manager-ui/search-match'
+import { BundleSearchField, useBundleSearch } from './bundle-search-field.js'
 import { UninstallButton, useBundleUninstall } from './bundle-uninstall.js'
 import { CollectionPage, CollectionsNav, useCollections } from './collections.js'
 import { createDetailStore } from './detail-store.js'
-import { HELD_FOCUS_CSS } from './held-focus.js'
 import { LABELS, localDevErrorKey, type DevLabelKey } from './labels.js'
 import { fetchLocalDevOverview, requestLocalDev } from './local-dev-api.js'
 import {
@@ -49,10 +48,10 @@ import {
   RuntimeDiagnosticsPill,
   SourceSegmentedControl,
 } from './local-dev-detail.js'
-import { PLUGIN_SWITCH_CSS, usePluginSwitches, type PluginSwitches } from './plugin-switches.js'
-import { registerPluginTab } from './plugin-tab.js'
+import { heldFocusCss, PLUGIN_SWITCH_CSS, usePluginSwitches, type PluginSwitches } from '@miorin/dsh-plugin-manager-ui/plugin-switches'
+import { registerPluginTab } from '@miorin/dsh-plugin-manager-ui/plugin-tab'
 import { createRuntimeDiagnosticsStore } from './runtime-diagnostics.js'
-import { marked, MatchReasons, useReasonLabel, type ReasonLabel } from './search-evidence.js'
+import { marked, MatchReasons, useReasonLabel, type ReasonLabel } from '@miorin/dsh-plugin-manager-ui/search-evidence'
 import { PANEL_CSS } from './styles.js'
 
 const NS = 'dsh-atlas-dev'
@@ -99,6 +98,9 @@ type DevPanelLocale = PropsLocale<typeof NS>['t']
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     'dsh-atlas-dev': DevLabelKey
+  }
+  interface SlotMap {
+    'shell.overlay': { kind: 'list'; scope: 'root' }
   }
 }
 
@@ -764,7 +766,7 @@ export function apply(ctx: ClientContext): void {
     const canList = useRemoteAccess('pluginManager/listBundles')
     return (
       <div className="dsh-atlas-dev-panel" data-atlas-dev-panel="" data-page={visit ? '' : undefined}>
-        <style>{PANEL_CSS + PLUGIN_SWITCH_CSS + HELD_FOCUS_CSS}</style>
+        <style>{PANEL_CSS + PLUGIN_SWITCH_CSS + heldFocusCss('.dsh-atlas-dev-control')}</style>
         {canList
           ? <DevPanelContent useRemoteAccess={useRemoteAccess} openPackage={openPackage ?? getBundleOpener()} install={install} visit={visit} />
           : <div className="dsh-atlas-dev-pane">

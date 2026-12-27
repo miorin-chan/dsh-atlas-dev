@@ -74,7 +74,7 @@ DSH 没有为插件页签提供整页布局的接口，因此[样式](../src/cli
 
 ## 已安装列表搜索
 
-左栏顶部是[搜索框](../src/client/bundle-search.tsx)，下面是筛选项和各自的插件包数，数量不随搜索词变化。
+左栏顶部是[搜索框](../src/client/bundle-search-field.tsx)，下面是筛选项和各自的插件包数，数量不随搜索词变化。
 [搜索索引](../src/lib/bundle-search.ts)以来源总览的插件包为准，用现有 `listBundles` 的结果补充标题、描述和包内组件。
 未安装项由宿主 `scanWorkspaceBundles()` 被动读取 `localWorkspaceDir` 下的 `package.json`、`locale/*.json` 与图标文件，
 排除已安装、被组合包 `rows` 挂载的子包、`HIDDEN_BUNDLES`、自身 `@miorin/dsh-atlas-dev`、

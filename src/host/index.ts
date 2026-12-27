@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-storage-domain'
 // Bundled from @deepseek-ai/schemastery 3.19.0, src/index.ts (object, string).
 import Schema from '@deepseek-ai/schemastery'
 import { jsonResponse, readJsonObjectBody, registerFetchRoutes, type JsonBodyFailure } from '@miorin/dsh-http-bridge/host'
+import { disableAutoSettingsForm } from '@miorin/dsh-plugin-knobs-ui/host'
 import { openCollectionStore } from '../lib/collection-store.js'
 import { CollectionService } from '../lib/collection-service.js'
 import {
@@ -55,9 +56,7 @@ function warn(ctx: Context, message: string): void {
 }
 
 export function apply(ctx: Context, config: Configuration): void {
-  ctx.inject(['settings'], scope => {
-    scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
-  })
+  disableAutoSettingsForm(ctx)
 
   const gate = new OperationGate()
   let collections: CollectionService | undefined

@@ -1,6 +1,6 @@
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
-import type { BundleLocalDevStatus, UninstalledWorkspaceBundle } from './local-dev-types.js'
-import { aliasesFor, combine, fields, matchParts, searchTerms, type Match } from './search-match.js'
+import type { BundleLocalDevStatus, UninstalledWorkspaceBundle } from '../lib/local-dev-types.js'
+import { aliasesFor, combine, fields, matchParts, searchTerms, type Match } from '@miorin/dsh-plugin-manager-ui/search-match'
 
 /** Ways to narrow the plugin bundle lists. Installed bundles stay in `all`, while workspace-only bundles appear in `notInstalled`. */
 export const BUNDLE_FILTERS = ['all', 'enabled', 'disabled', 'notInstalled', 'local', 'npm'] as const
