@@ -1158,6 +1158,56 @@ test('a healthy page never asks the Host for the bundle list, and a fault asks a
   ctx.assertClean([form])
 })
 
+test('a failed bundle lookup on the first fault retries on a later fault without reopening the panel', async () => {
+  const slotNodes: unknown[] = []
+  let reads = 0
+  const form = createTestConfigForm({ localWorkspaceDir: '' })
+  const ctx = createTestContext({
+    services: {
+      remote: {
+        pluginManager: {
+          async listBundles() {
+            reads += 1
+            if (reads === 1) return { ok: false, error: { message: 'transient' } }
+            return { ok: true, value: [{ name: '@scope/kit', rows: [{ rowId: 'alarm', moduleName: '@scope/alarm' }] }] }
+          },
+        },
+        $on: () => () => {},
+      },
+    },
+  })
+  ctx.configForms.register('dsh-atlas-dev', form)
+  const rawSlots = Object.getPrototypeOf(ctx.slots) as typeof ctx.slots & { snapshot: () => unknown }
+  rawSlots.snapshot = () => slotNodes
+  plugin.apply(ctx)
+
+  const badge = mountSync(createElement(findSlot(ctx, 'plugins.detail.badge')!.component as never, {
+    subject: { kind: 'bundle', pkg: { name: '@scope/kit', installed: true, official: true } },
+    t: (key: string) => key,
+  }))
+  try {
+    slotNodes.push({
+      type: 'slot', name: 'shell.overlay', kind: 'list', scope: 'root', children: [],
+      occupants: [{ registrant: '@scope/alarm', id: 'alarm', priority: 0, active: false }],
+    })
+    await act(async () => { ctx.emit('slots/changed') })
+    assert.equal(reads, 1)
+    assert.equal(badge.root.findAllByProps({ 'data-atlas-dev-diag-badge': '' }).length, 0)
+
+    slotNodes.push({
+      type: 'slot', name: 'shell.overlay', kind: 'list', scope: 'root', children: [],
+      occupants: [{ registrant: '@scope/alarm', id: 'alarm-2', priority: 0, active: false }],
+    })
+    await act(async () => { ctx.emit('slots/changed') })
+    assert.equal(reads, 2)
+    assert.ok(badge.root.findByProps({ 'data-atlas-dev-diag-badge': '' }))
+  } finally {
+    act(() => badge.unmount())
+    ctx.disposeSync()
+  }
+  ctx.assertClean([form])
+})
+
 test('client pluginManager.listBundles falls back on legacy 0-arg gateway and tolerates non-arity failure', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async () => ({
@@ -1858,22 +1908,22 @@ test('a collection switch gets keyboard focus back after the refresh that follow
   try {
     switchNode.focus()
     await toggle('ArrowRight')
-    assert.equal(page.activeElement, group, 'focus waits beside the locked switch')
+    assert.ok(page.activeElement === group, 'focus waits beside the locked switch')
     await finish()
-    assert.equal(page.activeElement, switchNode)
+    assert.ok(page.activeElement === switchNode)
 
     // Focus the user moved elsewhere in the meantime stays there.
     const elsewhere = {}
     await toggle('ArrowLeft')
     page.activeElement = elsewhere
     await finish()
-    assert.equal(page.activeElement, elsewhere)
+    assert.ok(page.activeElement === elsewhere)
 
     // A refresh never pulls focus toward a switch that did not have it.
     await toggle('ArrowRight')
-    assert.equal(page.activeElement, elsewhere)
+    assert.ok(page.activeElement === elsewhere)
     await finish()
-    assert.equal(page.activeElement, elsewhere)
+    assert.ok(page.activeElement === elsewhere)
   } finally {
     reread.resolve()
     close()

@@ -785,22 +785,31 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
     // Outside the panel, which reads its own copy, the bundle list only tells which bundle owns a fault.
     // The Host rescans every plugin to answer and holds back the session list meanwhile, so ask once a fault exists.
-    let catalogRequested = false
+    let catalogEpoch = 0
+    let catalogState: 'idle' | 'loading' | 'loaded' = 'idle'
     const requestCatalog = () => {
-      if (catalogRequested || diagnostics.getSnapshot().records.length === 0) return
+      if (catalogState !== 'idle' || diagnostics.getSnapshot().records.length === 0) return
       if (typeof manager.listBundles !== 'function') return
-      catalogRequested = true
+      const epoch = ++catalogEpoch
+      catalogState = 'loading'
       void listAllBundles(manager).then(result => {
-        if (!disposed && result.ok && 'value' in result) {
+        if (disposed || epoch !== catalogEpoch) return
+        if (result.ok && 'value' in result) {
+          catalogState = 'loaded'
           diagnostics.updateCatalog({ bundles: result.value })
+        } else {
+          catalogState = 'idle'
         }
-      }).catch(() => {})
+      }, () => {
+        if (!disposed && epoch === catalogEpoch) catalogState = 'idle'
+      })
     }
     const stopCatalog = diagnostics.subscribe(requestCatalog)
     const stopDiagnostics = diagnostics.start()
     const refreshFromHost = () => {
       if (!disposed) {
-        catalogRequested = false
+        catalogEpoch += 1
+        catalogState = 'idle'
         emitUpdate()
         diagnostics.refresh()
         requestCatalog()
