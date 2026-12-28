@@ -41,6 +41,14 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
+    "build": {
+      "bundledLib": [
+        "collection-visibility.ts"
+      ],
+      "clientLoader": {
+        ".svg": "dataurl"
+      }
+    },
     "client": {
       "platform": "web",
       "immediately": true,
