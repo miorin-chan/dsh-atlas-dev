@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-atlas-dev",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "MIT",
   "description": "Switch installed bundles between npm and local workspace checkouts.",
   "type": "module",
@@ -83,8 +83,8 @@
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
     "@deepseek-ai/schemastery": "3.21.0",
     "@miorin/dsh-http-bridge": "0.1.0",
-    "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
-    "@miorin/dsh-plugin-manager-ui": "link:../../packages/dsh-plugin-manager-ui",
+    "@miorin/dsh-plugin-knobs-ui": "0.1.5",
+    "@miorin/dsh-plugin-manager-ui": "0.1.0",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@types/node": "^22.20.5",
     "@types/react": "19.3.3",
