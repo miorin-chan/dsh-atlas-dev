@@ -1,4 +1,5 @@
 import type { DomainFacility, DomainSpec, KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { defineZodLikeSchema } from '@miorin/dsh-plugin-knobs-ui/host'
 import type { ZodType } from 'zod'
 import {
   COLLECTIONS_DOMAIN,
@@ -7,18 +8,7 @@ import {
   type PluginCollection,
 } from './collection-types.js'
 
-const collectionRecordSchema = {
-  parse(value: unknown): PluginCollection {
-    return normalizeCollectionRecord(value)
-  },
-  safeParse(value: unknown) {
-    try {
-      return { success: true as const, data: normalizeCollectionRecord(value) }
-    } catch (error) {
-      return { success: false as const, error }
-    }
-  },
-} as unknown as ZodType<PluginCollection>
+const collectionRecordSchema = defineZodLikeSchema<PluginCollection, ZodType<PluginCollection>>(normalizeCollectionRecord)
 
 const COLLECTIONS_DOMAIN_SPEC = {
   name: COLLECTIONS_DOMAIN,
