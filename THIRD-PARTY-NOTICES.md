@@ -13,7 +13,7 @@ The published artifacts bundle third-party code from these packages:
 
 ### Included via Workspace Packages
 
-#### `@miorin/dsh-plugin-knobs-ui` (`0.1.5`) in `client.js`, `index.js`, `lib/collection-store.js`
+#### `@miorin/dsh-plugin-knobs-ui` (`0.1.6`) in `client.js`, `index.js`, `lib/collection-store.js`
 
 - `src/tri-switch.tsx` adapts the track, thumb, colors, focus ring and disabled dimming
   of `Switch` (`src/client/Switch.tsx`, `Switch.module.css`) and the indeterminate dash of `Checkbox`

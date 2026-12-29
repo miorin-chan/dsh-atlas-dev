@@ -1,5 +1,11 @@
 # 版本日志
 
+## 0.1.7 — 2026-12-29
+
+- Use defineZodLikeSchema in collection store.
+- Adopt declarative plugin build template.
+- Drop per-repo corner-shape test covered by check-client.
+
 ## 0.1.6 — 2026-12-28
 
 - 读取插件清单失败后，下一次出现故障时会重新读取，避免诊断提示一直缺少插件信息。
