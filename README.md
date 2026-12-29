@@ -5,8 +5,11 @@
 Switch installed DeepSeek Harness bundles between npm and local workspace checkouts without modifying source trees.
 In **Plugins → Add plugin**, select this directory or install `@miorin/dsh-atlas-dev` in a developer profile.
 
-Because `@miorin/dsh-atlas-dev` stays independent of other Atlas plugins, it protects only itself
-and can switch every other third-party bundle in the profile, including other Atlas plugins.
+**Dev** is a standalone development and recovery tool.
+Install and update it separately from Atlas.
+If Atlas fails to load or you remove the entire suite, you can still use **Dev** to diagnose problems.
+You can switch sources for eligible third-party bundles, including Atlas bundles.
+**Dev** protects itself from replacement.
 
 Open **Plugins → Dev** to manage sources, plugin collections and runtime diagnostics.
 Enabling this plugin keeps your default tab unchanged.

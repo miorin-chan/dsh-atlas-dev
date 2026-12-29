@@ -10,7 +10,7 @@
 
 ## 定位与边界
 
-- `@miorin/dsh-atlas-dev` 专为插件开发者与维护者设计，独立于其他模块化改良计划插件。
+- `@miorin/dsh-atlas-dev` 是[独立的开发与急救工具](../DESIGN.md#独立的开发与急救工具)，不依赖模块化改良计划系列。
 - 「开发」通过 `plugins.tab` 注册，ID 为 `dsh-atlas-dev`，顺序值为 `-800`，保留用户选择的默认页签。
   插件自带[页签排序适配](../src/client/tab-order.tsx)，与万物和页签排序插件共用 `shell.overlay` 的一个位置。
   单独启用时，「开发」仍排在「我的」之前。
@@ -21,7 +21,7 @@
 - Host `Config` 仅持久化 `localWorkspaceDir`（默认 `''`），
   启用或停用 `@miorin/dsh-atlas-dev` 本身即对应全局本地开发开关；停用时自动卸载所有详情页 slot 与路由。
   插件集合是独立的用户数据，通过宿主 `storageDomain` 按 profile 保存，不进入 `Config`；停用插件不会主动清空它。
-- 插件仅保护自身 `@miorin/dsh-atlas-dev`，因此可以切换其他 Atlas 插件和普通插件包的来源。
+- 来源切换只保护自身 `@miorin/dsh-atlas-dev`，所有可管理的第三方插件包都按相同规则判断，包括 Atlas 插件。
 
 ## 无状态切换
 
