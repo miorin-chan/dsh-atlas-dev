@@ -48,21 +48,24 @@ function formatInvalidRequest(failure: JsonBodyFailure): Response {
   }, failure.status)
 }
 
-function warn(ctx: Context, message: string): void {
-  const logger = (ctx as unknown as { logger?: { warn?: (text: string) => void } }).logger
+type PluginContext = Pick<Context, 'fiber' | 'inject' | 'logger'>
+type RouteContext = Pick<Context, 'connection' | 'pluginManager' | 'profileContext' | 'effect'>
+
+function warn(ctx: Pick<Context, 'logger'>, message: string): void {
+  const logger = ctx.logger
   const line = `[dsh-atlas-dev] ${message}`
   if (typeof logger?.warn === 'function') logger.warn(line)
   else console.warn(line)
 }
 
-export function apply(ctx: Context, config: Configuration): void {
+export function apply(ctx: PluginContext, config: Configuration): void {
   disableAutoSettingsForm(ctx)
 
   const gate = new OperationGate()
   let collections: CollectionService | undefined
   let collectionsReady: Promise<void> = Promise.resolve()
 
-  ctx.inject(['pluginManager', 'storageDomain'], scope => {
+  ctx.inject(['pluginManager', 'storageDomain'], (scope: Pick<Context, 'pluginManager' | 'storageDomain' | 'effect'>) => {
     let disposed = false
     let close: (() => Promise<void>) | undefined
     const opening = openCollectionStore(scope.storageDomain).then((opened) => {
@@ -96,7 +99,7 @@ export function apply(ctx: Context, config: Configuration): void {
     }, 'dsh-atlas-dev: collection storage')
   })
 
-  ctx.inject(['connection', 'pluginManager', 'profileContext'], scope => {
+  ctx.inject(['connection', 'pluginManager', 'profileContext'], (scope: RouteContext) => {
     const service = new LocalDevService({
       manager: scope.pluginManager,
       profileDir: scope.profileContext.dir,

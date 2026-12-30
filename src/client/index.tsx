@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
-import type { BundleInfo, ClientRemote, PluginInfo } from '@deepseek-ai/dsh-api-remotes/client'
+import type { BundleInfo, PluginInfo } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { PluginDetailProps, PluginTabProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -11,7 +11,7 @@ import {
   Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-plugin-manager/remote'
@@ -62,14 +62,9 @@ const DETAIL_SECTION_SLOT = 'plugins.detail.section'
 const OVERLAY_SLOT = 'shell.overlay'
 const OVERLAY_ID = `${PACKAGE}:diagnostics`
 export const name = PACKAGE
-export const inject = ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms']
-
-type ClientContext = Pick<Context, 'effect' | 'on'> & Partial<Pick<Context, 'get'>> & {
-  locale: LocaleRuntime
-  slots: SlotRegistry
-  remote: ClientRemote
-  configForms: Context['configForms']
-}
+export const inject = ['locale', 'slots', 'remote', 'remote.pluginManager', 'configForms'] satisfies
+  (keyof Context | 'remote.pluginManager')[]
+type PluginContext = Pick<Context, Extract<(typeof inject)[number], keyof Context> | 'effect' | 'on' | 'get'>
 type ConfigProps = Pick<PropsRuntime<typeof CONFIG_SLOT>, 'useRemoteAccess' | 'view'>
 type NavigationProps = Partial<Pick<PluginTabProps, 'openPackage' | 'install'>>
 type PanelProps = Pick<ConfigProps, 'useRemoteAccess'> & NavigationProps & {
@@ -110,7 +105,7 @@ function useCanSwitch(useRemoteAccess: DetailSwitchSlotProps['useRemoteAccess'])
   return canInstall && canRemove
 }
 
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: PluginContext): void {
   const manager = ctx.remote.pluginManager
   const form = ctx.configForms.get<LocalDevConfig>(ENTRY_ID)
   const subscribeForm = (listener: () => void) => form.subscribe(listener)
