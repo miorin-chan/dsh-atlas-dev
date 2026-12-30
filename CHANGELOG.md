@@ -1,5 +1,9 @@
 # 版本日志
 
+## 0.1.8 — 2026-12-30
+
+- 更新 DSH 0.4.1 的构建依赖，保留跨版本安装范围。
+
 ## 0.1.7 — 2026-12-29
 
 - Use defineZodLikeSchema in collection store.
